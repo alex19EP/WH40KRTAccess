@@ -235,7 +235,7 @@ internal static class InteractableDescriber
             // Reachability is an additive note, not a cover gate. UnitMovableAreaController.CurrentUnit is non-null
             // only for a live directly-controllable turn; a tile outside that unit's movable area is "unreachable".
             var controller = Game.Instance?.UnitMovableAreaController;
-            if (controller?.CurrentUnit != null && controller.CurrentUnitMovableArea?.Contains(node) == false)
+            if (controller?.CurrentUnit != null && controller.CurrentUnitMovableArea?.ContainsKey(node) == false)
                 Append(sb, Loc.T("tile.unreachable"));
         }
 

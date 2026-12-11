@@ -4,7 +4,6 @@ using Kingmaker.EntitySystem.Entities;             // BaseUnitEntity, StarshipEn
 using Kingmaker.Pathfinding;                       // CustomGridNodeBase
 using Kingmaker.UI.Common;                         // IsDirectlyControllable() extension
 using Kingmaker.UnitLogic;                         // UnitPredictionManager (the sighted feeder we mirror)
-using Pathfinding;                                 // GraphNode
 using RTAccess.Exploration;                        // MapCursor, DeploymentMode
 using UnityEngine;
 
@@ -36,12 +35,6 @@ internal static class HoloSim
 {
     private static Vector3? _written;              // the sim position we own (null = not ours / nothing written)
 
-    // Movable-area membership cache: Contains is an O(n) reference scan over the game's node list — recompute only
-    // when the cursor node or the area list instance changes (the controller swaps the list on every recompute).
-    private static CustomGridNodeBase _areaNode;
-    private static List<GraphNode> _areaList;
-    private static bool _inArea;
-
     public static void Tick()
     {
         var game = Game.Instance;
@@ -67,13 +60,7 @@ internal static class HoloSim
 
         var node = MapCursor.Node;
         var area = game.UnitMovableAreaController?.CurrentUnitMovableArea;
-        if (!ReferenceEquals(node, _areaNode) || !ReferenceEquals(area, _areaList))
-        {
-            _areaNode = node;
-            _areaList = area;
-            _inArea = area != null && area.Contains(node);
-        }
-        if (!_inArea) { Drop(vpc); return; }
+        if (node == null || area?.ContainsKey(node) != true) { Drop(vpc); return; }
 
         Vector3 want = node.Vector3Position;
         if (!_written.HasValue || (_written.Value - want).sqrMagnitude > 1e-6f)

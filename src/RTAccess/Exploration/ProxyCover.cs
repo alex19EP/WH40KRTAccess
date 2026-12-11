@@ -45,7 +45,7 @@ internal sealed class ProxyCover : ScanItem
             if (controller?.CurrentUnit != null)
             {
                 var node = NavmeshProbe.NodeAt(Position);
-                if (node != null && controller.CurrentUnitMovableArea?.Contains(node) == false)
+                if (node != null && controller.CurrentUnitMovableArea?.ContainsKey(node) == false)
                     bits.Add(Loc.T("tile.unreachable"));
             }
             return bits.Count > 0 ? string.Join(", ", bits) : null;

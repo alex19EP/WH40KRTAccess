@@ -16,15 +16,7 @@ namespace RTAccess.Exploration;
 /// Reachability comes from the game's OWN cached reachable set — <see
 /// cref="Kingmaker.Controllers.Units.UnitMovableAreaController.CurrentUnitMovableArea"/> — which the controller
 /// recomputes on every movement-point change with the authoritative formula (CantMove / pet / action-points-blue),
-/// so we never duplicate that logic or subscribe to its push. The cost/tile-count then comes from our own
-/// <see cref="PathfindingService.FindAllReachableTiles_Blocking"/> over the same unit (the controller keeps only the
-/// node keys of its own call and discards the per-cell <see cref="WarhammerPathPlayerCell"/> we need for the length
-/// and the parent chain). Both read the same graph node instances, so the cursor node keys straight into both.
-///
-/// This is invoked at the move-to decision point (<see cref="RTAccess.Accessibility.TileExplorer"/>'s first,
-/// arming press) — the moment the player is about to commit a combat move — so the preview costs one pathfind per
-/// deliberate key press, the same call the game itself runs on every point change. When the Phase E overlay
-/// framework lands, its arm-on-cursor-stop auto-announce reuses <see cref="Preview"/> behind a toggle.
+/// including standability, movement cost and the parent chain for each reachable cell.
 /// </summary>
 internal static class PathInfo
 {
@@ -32,9 +24,7 @@ internal static class PathInfo
     /// Describe the move from <paramref name="unit"/> to the <paramref name="dest"/> tile. <paramref name="canMove"/>
     /// is set true only when the tile is a legal destination the unit can reach and stand on this turn — the caller
     /// appends its "press again to move" confirm hint only then. Every other state (out of movement, out of range,
-    /// blocked, occupied, already here) returns a spoken reason with <paramref name="canMove"/> false. Reachability
-    /// is authoritative (the game's own set); the tile count is best-effort (falls back to a bare "Reachable." if the
-    /// cost pathfind can't price this exact node — e.g. a pet's master-relative origin).
+    /// blocked, occupied, already here) returns a spoken reason with <paramref name="canMove"/> false.
     /// </summary>
     public static string Preview(BaseUnitEntity unit, CustomGridNodeBase dest, out bool canMove)
     {
@@ -50,20 +40,12 @@ internal static class PathInfo
         var area = Game.Instance?.UnitMovableAreaController?.CurrentUnitMovableArea;
         if (area == null || area.Count == 0) return Loc.T("path.preview.out_of_movement");
 
-        if (!area.Contains(dest))
+        if (!area.TryGetValue(dest, out var cell))
             return Loc.T(dest.Walkable ? "path.preview.out_of_range" : "path.preview.blocked");
 
-        // Reachable per the game; price it from our own reachable-tiles pathfind (the controller threw its costs away).
-        var dict = PathfindingService.Instance?.FindAllReachableTiles_Blocking(
-            unit.View.MovementAgent, unit.Position, unit.CombatState.ActionPointsBlue);
-        if (dict == null || !dict.TryGetValue(dest, out var cell))
-        {
-            canMove = true;                       // in the game's set but not priced — still a legal move
-            return Loc.T("path.preview.reachable_bare");
-        }
         if (!cell.IsCanStand) return Loc.T("path.preview.occupied");
 
-        int tiles = TileCount(dest, dict);
+        int tiles = TileCount(dest, area);
         if (tiles == 0) return Loc.T("path.preview.here");
         canMove = true;
 
@@ -82,7 +64,7 @@ internal static class PathInfo
         // Attack-of-opportunity warning: the exact call the game's own move prediction runs. Leaving an enemy's
         // threatened tile provokes; the API self-filters to combat, so out of combat it yields nothing. Name the
         // attacker(s) so the player can weigh the risk before committing (a second press still commits).
-        var nodes = PathNodes(dest, dict);
+        var nodes = PathNodes(dest, area);
         var attackers = unit.CalculateAttackOfOpportunity(nodes)
                             .Select(a => a.Attacker).Where(a => a != null).Distinct().ToList();
         if (attackers.Count > 0)
@@ -141,7 +123,7 @@ internal static class PathInfo
     /// One-shot aggregate readout of the whole reachable area for the current controllable turn — the spoken
     /// equivalent of the sighted blue move-highlight, whose extent is exactly
     /// <see cref="Kingmaker.Controllers.Units.UnitMovableAreaController.CurrentUnitMovableArea"/>.Count (a
-    /// <c>List&lt;GraphNode&gt;</c> the controller recomputes per point change). Unlike <see cref="Preview"/> —
+    /// <c>dictionary of reachable cells</c> the controller recomputes per point change). Unlike <see cref="Preview"/> —
     /// which prices ONE cursor tile — this answers "how far can I go at all this turn". Returns null when no
     /// controllable unit has movement (null / empty area), so a caller can stay silent. NOTE: not yet wired to a
     /// key (that needs the Input files, not owned here); a keypress-caused caller should pass interrupt:true.
@@ -175,7 +157,7 @@ internal static class PathInfo
         refusal = Loc.T("approach.no_route", new { dest = Accessibility.UnitNames.Of(enemy) });
         var agent = unit.View?.MovementAgent;
         if (agent == null || enemy.CurrentUnwalkableNode == null) return null;
-        var path = PathfindingService.Instance?.FindPathTB_Blocking(agent, enemy, limitRangeByActionPoints: false);
+        var path = TurnBasedPathfindingService.Instance?.FindPathTB_Blocking(agent, enemy, limitRangeByActionPoints: false);
         if (path == null) return null;
         using (PathDisposable<WarhammerPathPlayer>.Get(path, unit))
         {
@@ -191,7 +173,7 @@ internal static class PathInfo
             {
                 var cell = path.CalculatedPath[i];
                 if (cell.Length > unit.CombatState.ActionPointsBlue || !cell.IsCanStand) continue;
-                if (path.path[i] is CustomGridNodeBase node && area.Contains(node))
+                if (path.path[i] is CustomGridNodeBase node && area.ContainsKey(node))
                 {
                     remaining = path.path.Count - 1 - i;
                     return node;
@@ -221,22 +203,12 @@ internal static class PathInfo
         var area = Game.Instance?.UnitMovableAreaController?.CurrentUnitMovableArea;
         if (area == null || area.Count == 0) return null;
 
-        // Price the set for standability + path cost (same call Preview makes). A node the game lists but the
-        // pricing misses is an anomaly — skip it rather than risk planting on an occupied cell.
-        var dict = PathfindingService.Instance?.FindAllReachableTiles_Blocking(
-            unit.View.MovementAgent, unit.Position, unit.CombatState.ActionPointsBlue);
-
         CustomGridNodeBase best = null;
         float bestDist = float.MaxValue, bestCost = float.MaxValue;
-        foreach (var n in area)
+        foreach (var entry in area)
         {
-            if (!(n is CustomGridNodeBase node)) continue;
-            float cost = 0f;
-            if (dict != null)
-            {
-                if (!dict.TryGetValue(node, out var cell) || !cell.IsCanStand) continue;
-                cost = cell.Length;
-            }
+            if (!(entry.Key is CustomGridNodeBase node) || !entry.Value.IsCanStand) continue;
+            float cost = entry.Value.Length;
             float d = Vector3.Distance((Vector3)node.Vector3Position, target);
             if (d < bestDist - 0.05f || (Mathf.Abs(d - bestDist) <= 0.05f && cost < bestCost))
             {
@@ -255,7 +227,7 @@ internal static class PathInfo
 
     /// <summary>
     /// The walk this turn's move would take to <paramref name="dest"/> — origin first — read off the game's own
-    /// reachable set (the per-cell parent chain of <see cref="PathfindingService.FindAllReachableTiles_Blocking"/>,
+    /// reachable set (the per-cell parent chain of <see cref="TurnBasedPathfindingService.FindAllReachableTiles_Blocking"/>,
     /// the same chain <see cref="Preview"/> hands to the attack-of-opportunity check), with its movement cost. Null
     /// when the cell is not in the current unit's movable area, cannot be priced, or is the origin itself — the
     /// caller then falls back to an unbudgeted pathfind (see <see cref="RouteDirections"/>).
@@ -265,12 +237,9 @@ internal static class PathInfo
         cost = -1f;
         if (unit?.View == null || dest == null) return null;
         var area = Game.Instance?.UnitMovableAreaController?.CurrentUnitMovableArea;
-        if (area == null || area.Count == 0 || !area.Contains(dest)) return null;
-        var dict = PathfindingService.Instance?.FindAllReachableTiles_Blocking(
-            unit.View.MovementAgent, unit.Position, unit.CombatState.ActionPointsBlue);
-        if (dict == null || !dict.TryGetValue(dest, out var cell)) return null;
+        if (area == null || !area.TryGetValue(dest, out var cell)) return null;
         cost = cell.Length;
-        var nodes = PathNodes(dest, dict);
+        var nodes = PathNodes(dest, area);
         return nodes.Count >= 2 ? nodes : null;
     }
 

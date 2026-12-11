@@ -66,13 +66,12 @@ public static class HitPredictor
             var cache = AbilityTargetUIDataCache.Instance;
             if (cache == null) return null;
 
-            // #5 Ricochet: the game floats "???" over a ricochet target — its hit chance AND damage are
-            // indeterminate (AbilityTargetUIData bails out to zeros for a ricochet, mirrored by the overtip
-            // zeroing MinDamage/MaxDamage), so there is no honest number to quote. Say so instead of a percentage.
-            if (UnitPredictionManager.Instance?.IsUnitRicochetTarget(target) ?? false)
-                return Loc.T("predict.ricochet_unknown");
+            // The game skips the hit calculation entirely for indirect preview targets.
+            if (UnitPredictionManager.Instance?.IsUnitIndirectPreviewTarget(target) == true)
+                return Loc.T("predict.indirect_unknown");
 
             var ui = cache.GetOrCreate(ability, target, shootPos);
+            var shot = Combat.AimParity.Project(ui, target);
 
             // Cover for the terse line, computed from the firing position (CanTargetFromNode's out-cover is
             // hardcoded to None by the game — it tests LOS with a separate bool — so read it here, as the overtip does).
@@ -85,9 +84,7 @@ public static class HitPredictor
             bool visible = target.IsPlayerFaction || target.IsVisibleForPlayer;
             // #2 death mark — mirror OvertipHitChanceBlockVM.CanDie (MaxDamage >= HitPointsLeft + TemporaryHitPoints).
             // Suppress for a concealed-HP unit so we never leak lethality the overtip itself hides.
-            bool canKill = visible && ui.MaxDamage > 0
-                && !target.HasMechanicFeature(MechanicsFeatureType.HideRealHealthInUI)
-                && ui.MaxDamage >= target.Health.HitPointsLeft + target.Health.TemporaryHitPoints;
+            bool canKill = visible && shot.CanDie;
             // R1 knockback — mirror OvertipHitChanceBlockVM.CanPush (= AbilityTargetUIData.CanPush). No HP → no mask.
             bool canPush = visible && ui.CanPush;
             // #16 shield indicator — the defenses overtip shows a shield icon whenever one is equipped, independent
@@ -96,7 +93,7 @@ public static class HitPredictor
             // #3 overpenetration tail (verbose only) — reduced hit/damage for each pierced in-line unit.
             string chain = verbose ? OverpenChain(caster, ability, target, casterPos) : null;
 
-            return Compose(ui, crit, cover, verbose, canKill, canPush, shielded, chain);
+            return Compose(ui, shot, crit, cover, verbose, canKill, canPush, shielded, chain);
         }
         catch (Exception e) { Main.Log?.Log("hit predict failed: " + e.Message); return null; }
     }
@@ -139,7 +136,7 @@ public static class HitPredictor
         }
     }
 
-    private static string Compose(AbilityTargetUIData ui, int crit, LosCalculations.CoverType los, bool verbose,
+    private static string Compose(AbilityTargetUIData ui, Combat.AimParity.Shot shot, int crit, LosCalculations.CoverType los, bool verbose,
         bool canKill, bool canPush, bool shielded, string chain)
     {
         int hit = Mathf.RoundToInt(ui.HitWithAvoidanceChance);
@@ -166,7 +163,9 @@ public static class HitPredictor
         if (shielded && Mathf.RoundToInt(ui.BlockChance) == 0)
             sb.Append(", ").Append(Loc.T("predict.shielded"));
         AppendPct(sb, "predict.evaded", ui.EvasionChance);
-        if (ui.MaxDamage > 0)
+        if (shot.DamageUnknown)
+            sb.Append(". ").Append(Loc.T("aim.damage_unknown"));
+        else if (shot.MaxDamage > 0)
             sb.Append(". ").Append(Loc.T("predict.damage", new { min = ui.MinDamage, max = ui.MaxDamage }));
         AppendFlags(sb, canKill, canPush);
 
@@ -206,10 +205,13 @@ public static class HitPredictor
                 if (!(d.Target is BaseUnitEntity pierced) || pierced == target) continue;
                 if (!(pierced.IsPlayerFaction || pierced.IsVisibleForPlayer)) continue; // fog parity
                 int h = Mathf.RoundToInt(d.HitWithAvoidanceChance);
-                bool kill = d.MaxDamage > 0
-                    && !pierced.HasMechanicFeature(MechanicsFeatureType.HideRealHealthInUI)
-                    && d.MaxDamage >= pierced.Health.HitPointsLeft + pierced.Health.TemporaryHitPoints;
-                parts.Add(Loc.T(kill ? "predict.pierce_kill" : "predict.pierce",
+                var shot = Combat.AimParity.Project(d, pierced);
+                if (shot.DamageUnknown)
+                {
+                    parts.Add(Loc.T("aim.odds_entry", new { name = UnitNames.Of(pierced), chance = Loc.T("aim.odds_pct", new { chance = h }) }));
+                    continue;
+                }
+                parts.Add(Loc.T(shot.CanDie ? "predict.pierce_kill" : "predict.pierce",
                     new { name = UnitNames.Of(pierced), hit = h, min = d.MinDamage, max = d.MaxDamage }));
             }
             if (parts.Count == 0) return null;

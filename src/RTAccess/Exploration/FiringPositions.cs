@@ -112,10 +112,6 @@ internal static class FiringPositions
             var area = Game.Instance?.UnitMovableAreaController?.CurrentUnitMovableArea;
             if (area == null || area.Count == 0) return result;
 
-            // Priced for standability + movement cost, exactly as PathInfo does (the controller keeps only node
-            // keys and throws the per-cell costs away).
-            var dict = PathfindingService.Instance?.FindAllReachableTiles_Blocking(
-                me.View.MovementAgent, me.Position, me.CombatState.ActionPointsBlue);
 
             var tw = new TargetWrapper(target);
             Vector3 targetPos = target.Position;
@@ -127,19 +123,12 @@ internal static class FiringPositions
             float maxDist = (atk.RangeCells + 2) * cell;
 
             var best = new Dictionary<int, Spot>();   // (cover, hit band) -> cheapest cell in that class
-            foreach (var n in area)
+            foreach (var entry in area)
             {
-                if (!(n is CustomGridNodeBase node)) continue;
+                if (!(entry.Key is CustomGridNodeBase node) || !entry.Value.IsCanStand) continue;
                 if (Geo.Distance(node.Vector3Position, targetPos) > maxDist) continue;
 
-                int cost = 0;
-                if (dict != null)
-                {
-                    // Standability matters as much as reachability: a cell the fan crosses but cannot stop on is
-                    // not a stance. A node the game lists but the pricing misses is an anomaly — skip it.
-                    if (!dict.TryGetValue(node, out var priced) || !priced.IsCanStand) continue;
-                    cost = Mathf.RoundToInt(priced.Length);
-                }
+                int cost = Mathf.RoundToInt(entry.Value.Length);
 
                 // The pointer decal's own predicate: false for range, line of sight, firing arc, area overlap and
                 // the rest alike — every one of which means "you cannot shoot from there".
@@ -186,8 +175,6 @@ internal static class FiringPositions
             if (me == null || cell == null || me.View == null) return result;
             var area = Game.Instance?.UnitMovableAreaController?.CurrentUnitMovableArea;
             if (area == null || area.Count == 0) return result;
-            var dict = PathfindingService.Instance?.FindAllReachableTiles_Blocking(
-                me.View.MovementAgent, me.Position, me.CombatState.ActionPointsBlue);
 
             // Range: the armed ability, else the first RANGED hand — a melee hand's one-cell reach would reject
             // everything, and "for shooters" was the request. Unarmed → line of sight alone.
@@ -198,15 +185,10 @@ internal static class FiringPositions
 
             var one = new IntRect(0, 0, 0, 0);
             Vector3 target = cell.Vector3Position;
-            foreach (var n in area)
+            foreach (var entry in area)
             {
-                if (!(n is CustomGridNodeBase node) || ReferenceEquals(node, cell)) continue;
-                int cost = 0;
-                if (dict != null)
-                {
-                    if (!dict.TryGetValue(node, out var priced) || !priced.IsCanStand) continue;
-                    cost = Mathf.RoundToInt(priced.Length);
-                }
+                if (!(entry.Key is CustomGridNodeBase node) || !entry.Value.IsCanStand || ReferenceEquals(node, cell)) continue;
+                int cost = Mathf.RoundToInt(entry.Value.Length);
                 Vector3 pos = node.Vector3Position;
                 if (rangeCells != int.MaxValue
                     && WarhammerGeometryUtils.DistanceToInCells(pos, me.SizeRect, target, one) > rangeCells) continue;

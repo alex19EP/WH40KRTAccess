@@ -54,7 +54,7 @@ internal static class RouteDirections
 
             // 2. Everywhere else: an unbudgeted pathfind, released back to the pool like every game caller does.
             var agent = unit.View.MovementAgent;
-            var svc = PathfindingService.Instance;
+            var svc = TurnBasedPathfindingService.Instance;
             if (agent == null || svc == null) return Loc.T("route.none");
             var path = svc.FindPathTB_Blocking(agent, dest.Vector3Position, limitRangeByActionPoints: false);
             if (path == null) return Loc.T("route.none");
@@ -111,7 +111,7 @@ internal static class RouteDirections
                 if (chain != null) return LegsOnly(chain);
             }
             var agent = unit.View.MovementAgent;
-            var svc = PathfindingService.Instance;
+            var svc = TurnBasedPathfindingService.Instance;
             if (agent == null || svc == null) return null;
             var path = svc.FindPathTB_Blocking(agent, dest.Vector3Position, limitRangeByActionPoints: false);
             if (path == null) return null;

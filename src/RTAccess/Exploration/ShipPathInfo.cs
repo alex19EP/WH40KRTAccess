@@ -55,7 +55,7 @@ internal static class ShipPathInfo
         var sb = new StringBuilder();
         // In the dead-end state the game swapped the reachable set for the 1-tile escape moves
         // (StarshipPathController) — say so first, or the tiny numbers read like a bug.
-        if (InDeadEnd) sb.Append(Loc.T("spacecombat.dead_end")).Append(", ");
+        if (InDeadEnd(ship)) sb.Append(Loc.T("spacecombat.dead_end")).Append(", ");
         sb.Append(Loc.T("spacecombat.path_reachable", new
         {
             cost = cell.Length,
@@ -108,7 +108,7 @@ internal static class ShipPathInfo
 
         string list = string.Join("; ", parts);
         string line = Loc.T("spacecombat.move_summary", new { list });
-        return InDeadEnd ? Loc.T("spacecombat.dead_end") + ", " + line : line;
+        return InDeadEnd(ship) ? Loc.T("spacecombat.dead_end") + ", " + line : line;
     }
 
     /// <summary>
@@ -138,7 +138,14 @@ internal static class ShipPathInfo
     internal static string FacingWord(int gridDir)
         => Loc.T(Accessibility.InteractableDescriber.Compass8[GridDirToCompass[SafeDir(gridDir)]]);
 
-    private static bool InDeadEnd => Game.Instance?.StarshipPathController?.IsCurrentShipInDeadEnd ?? false;
+    // The escape search uses exactly one point while its cached request retains the original
+    // movement budget. Reading the request also keeps an ordinary last-point move distinct.
+    internal static bool InDeadEnd(StarshipEntity ship)
+    {
+        var nav = ship?.Navigation;
+        return nav?.ReachableTiles?.MaxLength == 1 && nav.m_LastPathParameters.allowDeadEndTurn
+            && nav.m_LastPathParameters.maxLength > 1;
+    }
 
     private static int SafeDir(int dir) => dir >= 0 && dir < 8 ? dir : 0;
 

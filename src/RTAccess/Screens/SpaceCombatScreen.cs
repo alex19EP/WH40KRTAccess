@@ -417,10 +417,10 @@ namespace RTAccess.Screens
             {
                 return Loc.T("spacecombat.armour", new
                 {
-                    fore = ship.Stats.GetStat(StatType.ArmourFore)?.ModifiedValue ?? 0,
-                    port = ship.Stats.GetStat(StatType.ArmourPort)?.ModifiedValue ?? 0,
-                    starboard = ship.Stats.GetStat(StatType.ArmourStarboard)?.ModifiedValue ?? 0,
-                    aft = ship.Stats.GetStat(StatType.ArmourAft)?.ModifiedValue ?? 0,
+                    fore = ship.Stats.GetStatOptional(StatType.ArmourFore)?.ModifiedValue ?? 0,
+                    port = ship.Stats.GetStatOptional(StatType.ArmourPort)?.ModifiedValue ?? 0,
+                    starboard = ship.Stats.GetStatOptional(StatType.ArmourStarboard)?.ModifiedValue ?? 0,
+                    aft = ship.Stats.GetStatOptional(StatType.ArmourAft)?.ModifiedValue ?? 0,
                 });
             }
             catch (Exception e) { Main.Log?.Error("SpaceCombatScreen.ArmourLine: " + e); return ""; }
@@ -525,7 +525,7 @@ namespace RTAccess.Screens
 
                 // The dead-end state (nowhere standable ahead with budget left): the game swaps the reachable
                 // set for 1-tile escape moves — without this line the tiny fan reads like a movement bug.
-                if (tc.IsPlayerTurn && game.StarshipPathController.IsCurrentShipInDeadEnd)
+                if (tc.IsPlayerTurn && Exploration.ShipPathInfo.InDeadEnd(tc.CurrentUnit as StarshipEntity))
                     sb.Append(", ").Append(Loc.T("spacecombat.dead_end"));
 
                 return sb.ToString();

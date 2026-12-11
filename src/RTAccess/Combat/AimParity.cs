@@ -52,7 +52,7 @@ internal static class AimParity
     /// not an information gate. We call the game's own <c>CalculateCanHit</c> on the located VM; if the VM is absent or
     /// its <c>UnitState.Ability</c> isn't set yet, we fall back to a verbatim transcription that calls the same game
     /// methods off our armed ability.</summary>
-    public static bool Shown(BaseUnitEntity unit, AbilityData ability)
+    public static bool Shown(BaseUnitEntity unit, AbilityData ability, AbilityTargetUIData data)
     {
         if (unit == null || ability == null) return false;
         if (!unit.IsInCombat || !unit.IsVisibleForPlayer || unit.LifeState.IsDead) return false;
@@ -62,23 +62,24 @@ internal static class AimParity
             try { return hb.CalculateCanHit(); }
             catch (Exception e) { Main.Log?.Log("AimParity VM gate threw, using fallback: " + e.Message); }
         }
-        return StaticGate(unit, ability);
+        return StaticGate(unit, ability, data);
     }
 
     // Verbatim transcription of OvertipHitChanceBlockVM.CalculateCanHit (VM lines 168-190), calling the game's OWN
     // methods off our armed ability + the WorldPosition our driver injects — used only when the overtip VM is absent /
     // its UnitState.Ability isn't set. VM-independent, so the make-or-break UnitState.Ability anomaly can't sink it.
-    private static bool StaticGate(BaseUnitEntity unit, AbilityData ability)
+    private static bool StaticGate(BaseUnitEntity unit, AbilityData ability, AbilityTargetUIData data)
     {
-        if (!CanAoETarget(ability.Blueprint.AoETargets, unit)) return false;              // VM:170 / 218-235
-        if (ability.TargetAnchor == AbilityTargetAnchor.Owner) return true;               // VM:174-176
-        var h = Game.Instance?.SelectedAbilityHandler;                                    // VM:178
+        if (data.IsContourTarget) return true;
+        if (!CanAoETarget(ability.Blueprint.AoETargets, unit) && !unit.IsTargetableCover(ability)) return false;
+        if (ability.TargetAnchor == AbilityTargetAnchor.Owner) return true;
+        var h = Game.Instance?.SelectedAbilityHandler;
         TargetWrapper tw = h?.Ability != null
-            ? h.GetTargetForDesiredPosition(unit.View.gameObject, Game.Instance.ClickEventsController.WorldPosition)  // VM:179
+            ? h.GetTargetForDesiredPosition(unit.View.gameObject, Game.Instance.ClickEventsController.WorldPosition)
             : (TargetWrapper)unit;
-        bool ricochet = UnitPredictionManager.Instance?.IsUnitRicochetTarget(unit) ?? false;  // VM:180
-        if (tw == null) return false;                                                    // VM:181-189
-        return ricochet || ability.CanTargetFromDesiredPosition(tw);                      // VM:183-187
+        bool indirect = UnitPredictionManager.Instance?.IsUnitIndirectPreviewTarget(unit) ?? false;
+        if (tw == null) return false;
+        return indirect || ability.CanTargetFromDesiredPosition(tw);
     }
 
     // Verbatim OvertipHitChanceBlockVM.CanAoETarget (VM:218-235). The VM's Ally branch is `IsPlayer ? true :
@@ -104,16 +105,17 @@ internal static class AimParity
         public readonly float HitChance;        // with-avoidance (what the overtip's % shows)
         public readonly float InitialHitChance; // before avoidance
         public readonly int MinDamage, MaxDamage;
-        public readonly bool CanDie, CanPush, Ricochet;
+        public readonly bool CanDie, CanPush, DamageUnknown;
         public readonly float Dodge, Parry, Cover, Evasion, Block;
         public readonly List<float> Burst;
 
         public Shot(AbilityTargetUIData d, BaseUnitEntity u)
         {
             // Ricochet/redirected targets: the screen blanks damage to '???'/0 (VM:148-150). Mirror that mask.
-            Ricochet = d.IsAbilityRedirected || (UnitPredictionManager.Instance?.IsUnitRicochetTarget(u) ?? false);
-            MinDamage = Ricochet ? 0 : d.MinDamage;
-            MaxDamage = Ricochet ? 0 : d.MaxDamage;
+            DamageUnknown = d.IsAbilityRedirected || (UnitPredictionManager.Instance?.IsUnitIndirectPreviewTarget(u) ?? false)
+                || (d.MaxDamage > 0 && Kingmaker.Blueprints.Root.UIConfig.Instance.IsDamagePredictionHidden(u));
+            MinDamage = DamageUnknown ? 0 : d.MinDamage;
+            MaxDamage = DamageUnknown ? 0 : d.MaxDamage;
             HitAlways = d.HitAlways;
             HitChance = d.HitWithAvoidanceChance;
             InitialHitChance = d.InitialHitChance;
@@ -154,13 +156,13 @@ internal static class AimParity
                 string ab = hb.UnitState.Ability.Value != null ? "set" : "NULL";
                 try { vm = "vm[" + ab + "]=" + hb.CalculateCanHit(); } catch (Exception e) { vm = "vm[" + ab + "]ERR:" + e.Message; }
             }
-            bool stat = StaticGate(u, ability);
+            bool stat = StaticGate(u, ability, d);
             var s = Project(d, u);
             sb.Append(u.CharacterName).Append(u.IsPlayerEnemy ? "[E] " : "[A] ")
-              .Append(vm).Append(" static=").Append(stat).Append(" shown=").Append(Shown(u, ability))
+              .Append(vm).Append(" static=").Append(stat).Append(" shown=").Append(Shown(u, ability, d))
               .Append(" | hit=").Append(s.HitAlways ? "sure" : ((int)s.HitChance) + "%")
               .Append(" dmg=").Append(s.MinDamage).Append('-').Append(s.MaxDamage)
-              .Append(s.Ricochet ? " ricochet" : "").Append(s.CanDie ? " kill" : "").Append('\n');
+              .Append(s.DamageUnknown ? " damage unknown" : "").Append(s.CanDie ? " kill" : "").Append('\n');
         }
         return sb.ToString();
     }

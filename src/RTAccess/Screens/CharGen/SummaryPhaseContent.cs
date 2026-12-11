@@ -104,7 +104,7 @@ namespace RTAccess.Screens.CharGen
                         foreach (var stat in CharInfoAbilityScoresBlockVM.AbilitiesOrdered)
                         {
                             var st = stat; // capture
-                            var mv = unit.Stats.GetStat(st);
+                            var mv = unit.Stats.GetStatOptional(st);
                             if (mv != null)
                                 b.AddItem(ControlId.Structural(k + "review:stat:" + st),
                                     GraphNodes.Text(() => LocalizedTexts.Instance.Stats.GetText(st) + ": " + mv.ModifiedValue));

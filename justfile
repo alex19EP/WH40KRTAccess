@@ -76,7 +76,7 @@ support_libs := if game == "dh" { dh_support } else { rt_support }
 # The DH list has no csproj to mirror; it is the same framework families as observed in the
 # playtest build, with the substituted layers (R3/ObservableCollections instead of UniRx,
 # Unity.InputSystem instead of Rewired, UnityModManagerBridge for the mod loader).
-rt_globs := "Kingmaker*.dll Utility*.dll Core*.dll Owlcat*.dll RogueTrader*.dll Code.dll LocalizationShared.dll UniRx.dll Rewired_Core.dll ContextData.dll StateHasher.dll CountingGuard.dll AstarPathfindingProject.dll Newtonsoft.Json.dll 0Harmony.dll"
+rt_globs := "Kingmaker*.dll Utility*.dll Core*.dll Owlcat*.dll RogueTrader*.dll Code.dll LocalizationShared.dll UniRx.dll Rewired_Core.dll ContextData.dll StateHasher.dll StatefulRandom.dll UnityModManagerBridge.dll CountingGuard.dll AstarPathfindingProject.dll Newtonsoft.Json.dll 0Harmony.dll"
 dh_globs := "Kingmaker*.dll Utility*.dll Core*.dll Owlcat*.dll RogueTrader*.dll Code.dll LocalizationShared.dll R3*.dll ObservableCollections*.dll Unity.InputSystem*.dll UnityModManagerBridge.dll ContextData.dll StatefulRandom.dll StateHasher.dll CountingGuard.dll AstarPathfindingProject.dll Newtonsoft.Json.dll 0Harmony.dll"
 all_globs := if game == "dh" { dh_globs } else { rt_globs }
 

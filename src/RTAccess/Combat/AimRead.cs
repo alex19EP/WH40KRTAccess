@@ -96,7 +96,7 @@ internal static class AimRead
             foreach (var d in AimReadTap.Instance.Last)
             {
                 if (!(d.Target is BaseUnitEntity u) || u == caster) continue;
-                if (!AimParity.Shown(u, ability)) continue;
+                if (!AimParity.Shown(u, ability, d)) continue;
                 var e = new Entry(u, AimParity.Project(d, u));
                 if (u.IsPlayerEnemy) enemies.Add(e);
                 else if (u.IsPlayerFaction) allies.Add(e);
@@ -145,7 +145,7 @@ internal static class AimRead
         sb.Append(UnitNames.Of(e.Unit)).Append(", ");
         sb.Append(s.HitAlways ? Loc.T("aim.odds_sure") : Loc.T("predict.to_hit", new { hit = Round(s.HitChance) }));
         if (s.MaxDamage > 0) sb.Append(", ").Append(Loc.T("predict.damage", new { min = s.MinDamage, max = s.MaxDamage }));
-        else if (s.Ricochet) sb.Append(", ").Append(Loc.T("aim.ricochet_unknown"));
+        else if (s.DamageUnknown) sb.Append(", ").Append(Loc.T("aim.damage_unknown"));
         if (s.CanDie) sb.Append(", ").Append(Loc.T("predict.can_kill"));
         if (s.CanPush) sb.Append(", ").Append(Loc.T("predict.can_push"));
         if (verbose) AppendAvoidance(sb, s);
@@ -157,6 +157,11 @@ internal static class AimRead
         foreach (var e in list)
         {
             var s = e.S;
+            if (s.DamageUnknown)
+            {
+                parts.Add(Loc.T("aim.odds_entry", new { name = UnitNames.Of(e.Unit), chance = Loc.T("aim.odds_pct", new { chance = Round(s.HitChance) }) }));
+                continue;
+            }
             parts.Add(Loc.T(s.CanDie ? "predict.pierce_kill" : "predict.pierce",
                 new { name = UnitNames.Of(e.Unit), hit = Round(s.HitChance), min = s.MinDamage, max = s.MaxDamage }));
         }

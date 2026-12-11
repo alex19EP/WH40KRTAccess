@@ -168,20 +168,28 @@ public static class CommandDispatch
             // ships skip it): never plant a preview on a cell the unit cannot stand on.
             if (!(unit is StarshipEntity) && !WarhammerBlockManager.Instance.CanUnitStandOnNode(unit, node))
             { Speaker.Speak(Loc.T("path.preview.occupied"), interrupt: true); return MoveStepResult.Refused; }
+            var result = MoveStepResult.Refused;
             unit.TryCreateMoveCommandTB(
-                new MoveCommandSettings { Destination = node.Vector3Position, DisableApproachRadius = true },
-                showMovePrediction: true, out var status);
-            switch (status)
-            {
-                case UnitHelper.MoveCommandStatus.SamePath:
-                    UnitCommandsRunner.TryRunVirtualMoveCommand();   // publicized private — the game's own confirm
-                    return MoveStepResult.Committed;
-                case UnitHelper.MoveCommandStatus.NewCommandCreated:
-                    return MoveStepResult.Planted;
-                default:
-                    Speaker.Speak(MoveFailure(status), interrupt: true);
-                    return MoveStepResult.Refused;
-            }
+                new MoveCommandSettings { Destination = node.GetStandPosition(unit), DisableApproachRadius = true },
+                showMovePrediction: true, status =>
+                {
+                    // Ships and reachable destinations report immediately. Outside the movable area
+                    // the game resolves the refusal after pathfinding, so speak it in the callback.
+                    switch (status)
+                    {
+                        case UnitHelper.MoveCommandStatus.SamePath:
+                            UnitCommandsRunner.TryRunVirtualMoveCommand();
+                            result = MoveStepResult.Committed;
+                            break;
+                        case UnitHelper.MoveCommandStatus.NewCommandCreated:
+                            result = MoveStepResult.Planted;
+                            break;
+                        default:
+                            Speaker.Speak(MoveFailure(status), interrupt: true);
+                            break;
+                    }
+                });
+            return result;
         }
         catch (Exception e) { Main.Log?.Log("move step failed: " + e.Message); return MoveStepResult.Refused; }
     }
