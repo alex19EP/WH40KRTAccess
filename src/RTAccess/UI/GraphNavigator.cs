@@ -158,6 +158,9 @@ namespace RTAccess.UI
             // the early-return: it self-gates on focus/text-field state and no-ops when we don't own focus.
             EventSystemGate.Tick();
 
+            // A live search can replace the result list after every letter. Let
+            // TextEntry echo typing and announce the reconciled result on exit.
+            if (TextEntry.EditingSearch) return;
             if (Screen == null || _graph == null) return;
 
             if (_state.CurKey == null && _pendingFocus == null)

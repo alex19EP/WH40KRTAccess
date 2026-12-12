@@ -32,10 +32,13 @@ namespace RTAccess.UI
         private static string _last = "";
         private static UnityAction<string> _onChanged;
         private static UnityAction<string> _onEnd;
+        private static Action<string> _finishSearch;
+        internal static bool EditingSearch => Active && _finishSearch != null;
 
-        public static void Begin(TMP_InputField field, string label)
+        public static void Begin(TMP_InputField field, string label, Action<string> finishSearch = null)
         {
             if (Active || field == null) return;
+            _finishSearch = finishSearch;
             _field = field;
             _label = string.IsNullOrEmpty(label) ? "text" : label;
             _last = field.text ?? "";
@@ -82,6 +85,9 @@ namespace RTAccess.UI
             Active = false;
             _endedFrame = UnityEngine.Time.frameCount;
             _field = null; _onChanged = null; _onEnd = null;
+            var finish = _finishSearch;
+            _finishSearch = null;
+            finish?.Invoke(finalText ?? "");
 
             string val = SpokenValue(field, finalText);
             Tts.Speak(Loc.T("edit.end", new { label = _label, value = val }), interrupt: true);

@@ -2,6 +2,13 @@
   "bind.coop.ping": "Send co-op ping",
   "bind.coop.review": "Review latest map ping",
   "bind.localmap.ping": "Send co-op ping",
+  "bind.levelup.next": "Next advancement",
+  "bind.levelup.prev": "Previous advancement",
+  "bind.levelup.search": "Search names and descriptions",
+  "bind.levelup.favourite": "Toggle favourite",
+  "bind.levelup.favourites": "Filter favourites",
+  "bind.levelup.group": "Group by source or type",
+  "bind.levelup.unavailable": "Show unavailable options",
   "bind.localmap.review_ping": "Review latest map ping",
   "menu.categories": "Categories",
 

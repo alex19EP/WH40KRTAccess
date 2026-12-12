@@ -1,5 +1,6 @@
 using UnityEngine;
 using RTAccess.UI;
+using LevelUp = RTAccess.Screens.LevelUpScreen;
 using Ax = RTAccess.Accessibility;
 using Ex = RTAccess.Exploration;
 
@@ -189,6 +190,21 @@ namespace RTAccess.Input
                 .AddBinding(KeyCode.UpArrow, ctrl: true).Repeating();
             InputManager.Register("ui.regionNext", "Next sheet region", InputCategory.UI)
                 .AddBinding(KeyCode.DownArrow, ctrl: true).Repeating();
+
+            InputManager.Register("levelup.next", "Next advancement", InputCategory.LevelUp,
+                () => LevelUp.Advance(true)).AddBinding(KeyCode.PageDown).Grouped("levelup");
+            InputManager.Register("levelup.prev", "Previous advancement", InputCategory.LevelUp,
+                () => LevelUp.Advance(false)).AddBinding(KeyCode.PageUp).Grouped("levelup");
+            InputManager.Register("levelup.search", "Search talents", InputCategory.LevelUpOptions,
+                LevelUp.Search).AddBinding(KeyCode.F, ctrl: true).Grouped("levelup");
+            InputManager.Register("levelup.favourite", "Toggle favourite", InputCategory.LevelUpOptions,
+                LevelUp.Favourite).AddBinding(KeyCode.F).Grouped("levelup");
+            InputManager.Register("levelup.favourites", "Filter favourites", InputCategory.LevelUpOptions,
+                () => LevelUp.GroupOptions(true)).AddBinding(KeyCode.F, shift: true).Grouped("levelup");
+            InputManager.Register("levelup.group", "Group by source or type", InputCategory.LevelUpOptions,
+                () => LevelUp.GroupOptions(false)).AddBinding(KeyCode.G).Grouped("levelup");
+            InputManager.Register("levelup.unavailable", "Show unavailable options", InputCategory.LevelUpOptions,
+                LevelUp.ToggleUnavailable).AddBinding(KeyCode.U).Grouped("levelup");
 
             // ---- Exploration: the scanner / review cursor (a categorized, distance-sorted browse of everything in
             // the area). Live only while the in-game screen has world control (see InGameScreen / ControlState), so

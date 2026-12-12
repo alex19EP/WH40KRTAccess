@@ -44,6 +44,32 @@ install first.
 The mod follows the game's language setting; English (enGB) is included and is the complete string
 set — other languages can be dropped in as a folder.
 
+## Character level-up
+
+Open **Level Up** on the character sheet and choose an archetype. The game can also
+reopen your current archetype directly. Use **Tab** and **Shift+Tab** to move between
+four areas while advancing.
+
+1. **Current advancement** — browse with Up and Down. Space reads details. Enter
+   stages a choice and leaves you on it. Page Down advances, including through
+   automatic improvements. Page Up goes back.
+2. **Progression overview** — Left and Right collapse and expand ranks. Enter on
+   a choice opens its options. You can inspect future ranks without spending them.
+3. **Character statistics** — compare current and preview characteristics and skills.
+4. **Review and confirm** — review the ranks being gained. Enter on a choice to
+   revisit it. Only **Confirm level up** applies the changes. If the game asks for
+   a familiar's name, finish that dialog to complete the level-up.
+
+Page Down after the last advancement takes you to Review. Escape backs out to
+the archetype list, with the game's discard prompt when applicable.
+
+In a talent list, use **Ctrl+Up/Down** to jump categories and **Left/Right** to
+collapse or expand them. **G** switches between source and type. **F** toggles a
+favourite for this character. **Shift+F** switches the favourites filter on or off.
+**U** toggles the game's visibility setting for unavailable options. **Ctrl+F**
+searches names and descriptions. Enter finishes editing. Clear the field to see
+the full list again, or switch grouping to clear the search.
+
 ## Settings
 
 RTAccess has its own settings, and they are reached **through the game's own menus** rather than

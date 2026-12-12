@@ -44,9 +44,18 @@ namespace RTAccess.UI
             return vt;
         }
 
-        private static string SelectionState(RankEntrySelectionVM sel)
+        internal static string SelectionState(RankEntrySelectionVM sel)
         {
-            var name = sel.SelectedFeature.Value?.DisplayName ?? "";
+            var selected = sel.SelectedFeature.Value;
+            var name = selected == null ? "" : FeatureName(selected);
+            if (selected is RankEntrySelectionStatVM stat)
+            {
+                name += ", " + stat.StatIncreaseLabel.Value;
+                if (sel.EntryState.Value == RankEntryState.Selected)
+                    name += PreviewChange(stat);
+            }
+            if (sel.EntryState.Value == RankEntryState.NotValid) return Loc.T("levelup.invalid", new { name });
+            if (sel.EntryState.Value == RankEntryState.NotSelectable) return Loc.T("levelup.unavailable");
             if (sel.EntryState.Value == RankEntryState.Committed) return Loc.T("levelup.committed", new { name });
             if (sel.SelectionMade) return Loc.T("levelup.chosen", new { name });
             if (sel.EntryState.Value == RankEntryState.WaitPreviousToSelect) return Loc.T("levelup.locked");
@@ -81,11 +90,15 @@ namespace RTAccess.UI
         /// delta and/or recommended) + enabled; Enter selects it via the game's own <c>Select()</c> (which
         /// applies to the level-up preview and refreshes commit-ability) and re-announces "selected"
         /// synchronously; Space drills into the full write-up.</summary>
-        public static NodeVtable RankOption(BaseRankEntryFeatureVM opt)
+        public static NodeVtable RankOption(BaseRankEntryFeatureVM opt, Func<string> feedback = null)
         {
             Func<bool> chosen = () => opt.FeatureState.Value == RankFeatureState.Selected
                 || opt.FeatureState.Value == RankFeatureState.Committed;
-            bool canSelect = opt.CanSelect(); // fresh per render (immediate mode)
+            // The PC click handler also checks the row state. CanSelect alone only
+            // checks prerequisites and may succeed on a later, inactive choice.
+            bool ship = opt is RankEntrySelectionFeatureVM feature && feature.Owner?.IsShipContext == true;
+            bool Enabled() => (ship || opt.FeatureState.Value == RankFeatureState.Selectable) && opt.CanSelect();
+            bool canSelect = Enabled();
             return new NodeVtable
             {
                 ControlType = ControlTypes.RadioButton,
@@ -94,13 +107,19 @@ namespace RTAccess.UI
                     GraphNodes.LabelPart(() => FeatureName(opt)),
                     GraphNodes.SelectedPart(chosen),
                     new NodeAnnouncement(() => OptionValue(opt), kind: AnnouncementKinds.Value),
-                    GraphNodes.DisabledPart(() => opt.CanSelect() || chosen()),
+                    GraphNodes.DisabledPart(() => Enabled() || chosen()),
                 },
                 SearchText = () => FeatureName(opt),
                 // Picking flips the option in place — speak the new state synchronously (the
                 // ReannounceOnActivate convention, as CharGenNodes.SelectionItem does it).
-                StateText = canSelect ? (Func<string>)(() => chosen() ? Loc.T("state.selected") : null) : null,
-                OnActivate = canSelect ? (Action)(() => opt.Select()) : null,
+                StateText = feedback ?? (() => chosen() ? Loc.T("state.selected") : null),
+                OnActivate = canSelect ? (Action)(() =>
+                {
+                    if (!Enabled()) return;
+                    opt.Select();
+                    if (!ship && opt.UnitProgressionVM.CurrentRankEntryItem.Value is RankEntrySelectionVM)
+                        opt.CareerPathVM.SetFocusOn(opt);
+                }) : null,
                 OnTooltip = () => TooltipChooser.OpenTemplate(FeatureName(opt), OptionTemplate(opt)),
                 ActivateSound = canSelect
                     ? Kingmaker.UI.Sound.UISounds.Instance?.Sounds?.Buttons?.ButtonClick
@@ -192,8 +211,20 @@ namespace RTAccess.UI
             return null;
         }
 
+        // The preview may include several pending increases to the same stat.
+        private static string PreviewChange(RankEntrySelectionStatVM stat)
+        {
+            var before = stat.UnitStat;
+            var manager = stat.UnitProgressionVM.LevelUpManager;
+            if (before == null || manager?.TargetUnit != stat.CareerPathVM.Unit) return "";
+            var after = manager.PreviewUnit?.Stats.GetStatOptional(before.Type);
+            if (after == null || before.ModifiedValue == after.ModifiedValue) return "";
+            return ", " + Loc.T("levelup.preview_change",
+                new { from = before.ModifiedValue, to = after.ModifiedValue });
+        }
+
         // Stat options name themselves by the attribute/skill they raise; everything else by DisplayName.
-        private static string FeatureName(BaseRankEntryFeatureVM f)
+        internal static string FeatureName(BaseRankEntryFeatureVM f)
             => (f is RankEntrySelectionStatVM st && !string.IsNullOrEmpty(st.StatDisplayName))
                 ? st.StatDisplayName : f.DisplayName ?? "";
 
@@ -203,17 +234,26 @@ namespace RTAccess.UI
             if (opt is RankEntrySelectionStatVM st)
             {
                 s = st.StatIncreaseLabel.Value; // "+10" — the per-rank gain the game shows on each option
-                // Show the would-be result WHILE navigating (before the pick is staged). The game's own
-                // SummaryStatIncreaseLabel only reflects the preview once THIS option is staged — before that
-                // it reads "45 > 45" — so derive the target from current + increase instead. Worded "45 to 55"
-                // (locale) so TTS doesn't read the raw ">" arrow as "greater than". (UnitStat is the WINDOW's
-                // unit, not the preview, so the base doesn't drift as picks are staged.)
-                int cur = st.UnitStat?.ModifiedValue ?? 0;
-                int inc = ParseInc(st.StatIncreaseLabel.Value);
-                if (inc != 0) s += ", " + Loc.T("levelup.stat_result", new { from = cur, to = cur + inc });
+                if (st.FeatureState.Value == RankFeatureState.Selected) s += PreviewChange(st);
+                else if (st.FeatureState.Value == RankFeatureState.Selectable && st.UnitStat != null)
+                {
+                    // Retain the prospective increase while browsing, including earlier
+                    // ranks already staged. Never add it again to a selected option.
+                    var preview = st.UnitProgressionVM.LevelUpManager?.PreviewUnit;
+                    int from = preview?.Stats.GetStatOptional(st.UnitStat.Type)?.ModifiedValue ?? st.UnitStat.ModifiedValue;
+                    int inc = ParseInc(s);
+                    if (inc != 0) s += ", " + Loc.T("levelup.stat_result", new { from, to = from + inc });
+                }
             }
             if (opt.IsRecommended)
                 s = string.IsNullOrEmpty(s) ? Loc.T("chargen.recommended") : s + ", " + Loc.T("chargen.recommended");
+            if (opt.HasFavorites && opt.IsFavorite)
+                s = string.IsNullOrEmpty(s) ? Loc.T("levelup.favourite") : s + ", " + Loc.T("levelup.favourite");
+            if (opt.FeatureState.Value == RankFeatureState.NotValid)
+                s = Loc.T("levelup.invalid_option");
+            else if (opt.FeatureState.Value == RankFeatureState.NotSelectable &&
+                     opt is RankEntrySelectionFeatureVM feature && !feature.UnitCanTakeFeature)
+                s = string.IsNullOrEmpty(s) ? Loc.T("levelup.owned") : s + ", " + Loc.T("levelup.owned");
             return s;
         }
 

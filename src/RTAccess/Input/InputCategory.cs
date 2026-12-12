@@ -46,5 +46,7 @@ namespace RTAccess.Input
         /// stop, so WASD stay free on the screen's list/buttons and everywhere else. Ranked above Global, so
         /// the field's Alt+digit member-grab shadows the party-select hotkeys while it is live (WA parity).</summary>
         Formation,
+        LevelUp,
+        LevelUpOptions,
     }
 }
