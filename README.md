@@ -406,6 +406,10 @@ way, and speech never interrupts itself so lines don't cut each other off. Ambie
 (barks) and narrative log messages are spoken as they happen; press **L** to open the log review and
 read past messages by channel. Tutorial popups are read out as they appear.
 
+To skip a cutscene, hold **Enter** for 1.5 seconds. Release it early to cancel.
+If you changed **Skip Cutscene** in the game's controls, hold your assigned key instead.
+Some scenes cannot be skipped.
+
 ### Co-op
 
 Use **Multiplayer** to host or join by lobby code. In game, open **Escape → Roles** to review character

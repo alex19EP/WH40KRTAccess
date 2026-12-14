@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using Kingmaker;
+using Kingmaker.GameModes;
+using Kingmaker.Settings;
+using Kingmaker.Settings.Entities;
 
 namespace RTAccess.Input
 {
@@ -124,6 +127,14 @@ namespace RTAccess.Input
             }
             if (!_activeCats.Contains(InputCategory.Global)) _activeCats.Add(InputCategory.Global);
 
+            // The surface HUD still has UI bindings during a cutscene (including Enter for Activate).
+            // Leave both skip bindings out of the live set so neither dispatch nor ClaimsChord takes
+            // the press or release from SurfaceHUDPCView.TrySkipCutscene. Overlays keep their own keys.
+            KeyBindingPair? skip = FocusMode.Active && Screens.ScreenManager.Current is Screens.InGameScreen
+                && Game.Instance?.CurrentMode == GameModeType.Cutscene && SettingsRoot.Initialized
+                ? SettingsRoot.Controls?.Keybindings?.General?.SkipCutscene?.GetTempValue()
+                : null;
+
             _live.Clear();
             _chordRank.Clear();
             for (int rank = 0; rank < _activeCats.Count; rank++)
@@ -136,6 +147,7 @@ namespace RTAccess.Input
                     for (int j = 0; j < a.Bindings.Count; j++)
                     {
                         var b = a.Bindings[j];
+                        if (skip.HasValue && b is KeyboardBinding kb && MatchesSkip(kb, skip.Value)) continue;
                         var chord = b.Chord; // cached per binding — was rebuilt every frame (the input GC churn)
                         if (_chordRank.TryGetValue(chord, out int owner))
                         {
@@ -146,6 +158,15 @@ namespace RTAccess.Input
                     }
                 }
             }
+        }
+
+        private static bool MatchesSkip(KeyboardBinding binding, KeyBindingPair skip)
+        {
+            var chord = new KeyBindingData
+            {
+                Key = binding.Key, IsCtrlDown = binding.Ctrl, IsAltDown = binding.Alt, IsShiftDown = binding.Shift
+            };
+            return skip.Binding1.IsIdenticalNotNone(chord) || skip.Binding2.IsIdenticalNotNone(chord);
         }
 
         public static void Tick()
