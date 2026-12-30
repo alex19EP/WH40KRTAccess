@@ -213,6 +213,7 @@ namespace RTAccess.UI
                 if (ab != null)
                 {
                     AppendCooldown(sb, ab);  // base cooldown LENGTH (tooltip-faithful; live on-cooldown state rides the availability reason)
+                    Append(sb, Combat.ClassRead.WoundCost(ab));
                     AppendVeil(sb, ab);      // veil points added + minor/major degradation (tooltip-faithful)
                     AppendEndTurn(sb, ab);   // "ends turn" / "spends all movement" cue
                 }
@@ -254,7 +255,8 @@ namespace RTAccess.UI
                 // Range is meaningless for a self/owner ability; melee reads better as "melee" than "range 1 cell".
                 if (anchor != AbilityTargetAnchor.Owner)
                 {
-                    if (ab.IsMelee) Append(sb, Loc.T("slot.melee"));
+                    if (ab.Blueprint.Range == AbilityRange.Unlimited) Append(sb, Loc.T("aim.unlimited"));
+                    else if (ab.IsMelee) Append(sb, Loc.T("slot.melee"));
                     else
                     {
                         int r = 0; try { r = ab.RangeCells; } catch { }
@@ -262,7 +264,7 @@ namespace RTAccess.UI
                         // Effective (half) range ring — a weapon ability's sweet-spot ends at half its max range
                         // (AbilitySingleTargetRange: weapon != null ? FloorToInt(MaxRangeCells / 2) : 0); the sighted
                         // view draws it as an inner ring. Only for weapon abilities, only when it's a distinct band.
-                        if (ab.Weapon != null && r > 0)
+                        if (ab.Weapon?.Blueprint.IsRanged == true && r > 0)
                         {
                             int eff = Mathf.FloorToInt(r / 2f);
                             if (eff > 0 && eff < r) Append(sb, Loc.T("slot.effective_range", new { cells = eff }));
@@ -281,7 +283,7 @@ namespace RTAccess.UI
                 }
 
                 // Limited uses. Ammo weapons already read their ammo above, so don't also say "N uses left".
-                if (!vm.IsReload.Value)
+                if (!vm.IsReload.Value && !(ab.ResourceLogic is Kingmaker.Designers.Mechanics.Facts.AbilityResourceWounds))
                 {
                     if (vm.MechanicActionBarSlot is MechanicActionBarSlotItem) AppendItemCount(sb, vm);
                     else

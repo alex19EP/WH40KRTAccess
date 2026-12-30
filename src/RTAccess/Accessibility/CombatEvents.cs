@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using Kingmaker;                         // Game
+using Kingmaker.Controllers.TurnBased;
+using Kingmaker.PubSubSystem;
 using Kingmaker.AreaLogic.TimeSurvival;  // TimeSurvival ("survive N rounds" areas)
 using Kingmaker.Blueprints;              // BlueprintScriptableObject.GetComponent<T>()
 using Kingmaker.Controllers.Combat;      // GetCombatStateOptional extension
@@ -40,7 +42,7 @@ namespace RTAccess.Accessibility;
 /// so we collect lines and speak them once per frame in arrival order — a burst reads as a clean sequence,
 /// never mid-frame, and never interrupts (combat reads are passive; see [[rt-interrupt-speech-rule]]).
 /// </summary>
-internal sealed class CombatEvents
+internal sealed class CombatEvents : IContinueTurnHandler, IInterruptTurnContinueHandler, IInterruptTurnStartHandler, ITurnStartHandler
 {
     internal static readonly CombatEvents Instance = new CombatEvents();
 
@@ -51,6 +53,24 @@ internal sealed class CombatEvents
     // Turn identity is tracked by UniqueId, not object reference: CurrentUnit can return a fresh entity
     // instance for the same logical unit across frames, so a reference compare would re-announce mid-turn.
     private string _lastTurnUnitId;
+    // Same transitions as InitiativeTrackerVM. Only qualify a change of
+    // visible player actor. The combat log owns any cause or grant text.
+    private string _transitionId;
+    private string _transitionKey;
+    public void HandleUnitContinueTurn(bool isTurnBased) => Transition(isTurnBased ? "class.resumes" : null);
+    public void HandleUnitContinueInterruptTurn() => Transition("class.resumes");
+    public void HandleUnitStartTurn(bool isTurnBased) => Transition(null);
+    public void HandleUnitStartInterruptTurn(InterruptionData data) =>
+        Transition(data != null && !data.InterruptionWithoutInitiativeAndPanelUpdate ? "class.extra" : null);
+
+    private void Transition(string key)
+    {
+        _transitionId = null;
+        var unit = EventInvokerExtensions.BaseUnitEntity;
+        if (key == null || unit == null || !unit.IsPlayerFaction || !unit.IsVisibleForPlayer || Game.Instance.IsSpaceCombat) return;
+        _transitionId = unit.UniqueId;
+        _transitionKey = key;
+    }
     private int _survivalRound = -1;   // last round the TimeSurvival rounds-left tail spoke for
     private bool _wasInCombat;
     private bool _wasInPrep;
@@ -106,7 +126,7 @@ internal sealed class CombatEvents
         {
             _wasInCombat = inCombat;
             Enqueue(Message.Localized("ui", inCombat ? "combat.started" : "combat.ended").Resolve());
-            if (!inCombat) { _lastTurnUnitId = null; _survivalRound = -1; _wasInPrep = false; }
+            if (!inCombat) { LogTap.ClearUses(); _transitionId = null; _lastTurnUnitId = null; _survivalRound = -1; _wasInPrep = false; }
         }
 
         // The remaining cues (whose-turn, deployment) are turn-based-only chrome. Reset the turn poll
@@ -153,7 +173,10 @@ internal sealed class CombatEvents
         if (curId != null && curId != _lastTurnUnitId)
         {
             _lastTurnUnitId = curId;
-            Enqueue(TurnCue(tc, cur));
+            var cue = TurnCue(tc, cur);
+            if (_transitionId == curId) cue += ". " + Loc.T(_transitionKey);
+            _transitionId = null;
+            Enqueue(cue);
         }
     }
 

@@ -88,6 +88,9 @@ internal static class Scanner
         // (see ProxyMapObject.IsScannable) and NodeSet has no Scenery fallback, so nothing produces that node.
         // Real interactions (incl. bark/examine volumes) land in their own bucket — bark → Mechanisms.
         ("taxonomy.hazards",        Source.Registry, it => it.HasNode(ScanTaxonomy.Hazards)),
+        ("taxonomy.tactics",        Source.Registry, it => it.HasNode(ScanTaxonomy.Tactics)),
+        ("taxonomy.prey",           Source.Registry, it => Combat.ClassRead.Prey(it)),
+        ("taxonomy.dot",            Source.Registry, it => Combat.ClassRead.DamageOverTime(it)),
         ("taxonomy.buffzones",      Source.Registry, it => it.HasNode(ScanTaxonomy.BuffZones)),
         // Last so the established category order is untouched: fog-edge openings where exploration can continue.
         ("taxonomy.unexplored",     Source.Frontier, null),
@@ -162,7 +165,12 @@ internal static class Scanner
     internal static int SelectionFrame => _selectedFrame;
 
     // Every selection write goes through here so the touch stamp can never drift from the key.
-    private static void SetSelection(object key) { _selectedKey = key; _selectedFrame = Time.frameCount; }
+    private static void SetSelection(object key)
+    {
+        _selectedKey = key;
+        _selectedFrame = Time.frameCount;
+        if (key != null) Targeting.Choose(cursor: false);
+    }
 
     // ---- registered action entry points (InputCategory.Exploration; see InputBindings.RegisterDefaults) ----
     // Each is wired to an InputAction so the dev harness /input can drive it and the framework's chord shadowing
@@ -198,7 +206,7 @@ internal static class Scanner
     internal static void InteractSelected() => Safe(() =>
     {
         // While an ability is armed, I commits the aim on the review selection instead of interacting (see Targeting).
-        if (Targeting.Aiming) { Targeting.CommitOnSelection(ResolveSelected()); return; }
+        if (Targeting.Aiming) { Targeting.CommitOnSelection(); return; }
         if (RTAccess.UI.Navigation.HasFocus) return;
         Interact();
     });
@@ -239,7 +247,8 @@ internal static class Scanner
 
         if (FiringPositions.InRangeNow(me, foe, out int hitNow, out var coverNow))
         {
-            Speak(Loc.T("firing.already", new { hit = hitNow, cover = FiringPositions.CoverWord(coverNow) }));
+            var cover = FiringPositions.CoverWord(coverNow);
+            Speak(hitNow < 0 ? Loc.T("aim.in_range") + ", " + cover : Loc.T("firing.already", new { hit = hitNow, cover }));
             return;
         }
 
@@ -549,10 +558,17 @@ internal static class Scanner
     /// burst), so O is "tell me more about this shot" versus the terse line the cycle gives.</summary>
     private static void ReSpeakSelection()
     {
+        if (Targeting.CursorChosen) { Speak(Targeting.CursorDetail()); return; }
         var item = ResolveSelected();
-        if (item == null) { Speak(Loc.T("scan.no_selection")); return; }
+        if (item == null || !item.IsVisible) { Speak(Loc.T("scan.no_selection")); return; }
+        Targeting.Choose(cursor: false);
         var refPos = ScanFrom();
         var line = item.Describe(refPos);
+        if (item.TargetUnit is BaseUnitEntity unit)
+        {
+            var effects = Combat.ClassRead.Effects(unit, full: true);
+            if (effects != null) line += ". " + effects;
+        }
         var pred = Targeting.PredictLine(item, verbose: true);
         if (!string.IsNullOrEmpty(pred)) line += ". " + pred;
         Speak(line);
@@ -564,6 +580,7 @@ internal static class Scanner
     /// unchanged. The tile readout + camera-follow are the tile explorer's (<see cref="TileExplorer.PlantOn"/>).</summary>
     private static void PlantCursorOnSelection()
     {
+        if (Targeting.CursorChosen) { TileExplorer.ReAnnounce(); return; }
         var item = ResolveSelected();
         if (item == null) { Speak(Loc.T("scan.no_selection_plant")); return; }
         TileExplorer.PlantOn(item.Position);
@@ -698,6 +715,16 @@ internal static class Scanner
         // "where is there cover" but "where can I stand and still shoot THAT" — so the key changes gear, the same
         // way the enemy cycle does while an area ability is armed. Falls back to the plain cover cycle whenever no
         // enemy is selected. See FiringPositions.
+        var armed = Game.Instance?.SelectedAbilityHandler?.Ability;
+        if (MovementAim.Supports(armed))
+        {
+            var cells = MovementAim.Candidates(armed);
+            if (cells.Count == 0) { Speak(Loc.T("aim.no_positions")); return; }
+            int current = cells.IndexOf(MapCursor.Node);
+            int next = current < 0 ? (dir > 0 ? 0 : cells.Count - 1) : Wrap(current + dir, cells.Count);
+            SpeakPosition(cells[next], next, cells.Count);
+            return;
+        }
         var foe = FiringTarget();
         if (foe != null) { CycleFiring(foe, dir); return; }
 
@@ -1051,6 +1078,11 @@ internal static class Scanner
         var line = item.Describe(refPos) + ", " + Loc.T("nav.position", new { index = idx + 1, count = list.Count });
         if (!string.IsNullOrEmpty(prefix)) line = prefix + line;
         // While aiming an attack, cycling doubles as picking a target: append the terse hit prediction (B3/B4).
+        if (item.TargetUnit is BaseUnitEntity unit)
+        {
+            var effects = Combat.ClassRead.Effects(unit, full: Targeting.Aiming && unit.IsPlayerFaction);
+            if (effects != null) line += ". " + effects;
+        }
         var pred = Targeting.PredictLine(item, verbose: false);
         if (!string.IsNullOrEmpty(pred)) line += ". " + pred;
         Speak(line);
@@ -1275,7 +1307,11 @@ internal static class Scanner
         var spot = list[idx];
         _firingNode = spot.Node;
         Accessibility.TileExplorer.PlantOn(spot.Position, announce: false);
-        Speak(FiringLine(me, spot) + ", " + Loc.T("nav.position", new { index = idx + 1, count = list.Count }));
+        // This is a proposed stance, not a new aim target.
+        Targeting.Choose(cursor: false);
+        var side = Combat.ClassRead.Openings(foe, spot.Position);
+        Speak(FiringLine(me, spot) + (side == null ? "" : ". " + side) + ", " +
+              Loc.T("nav.position", new { index = idx + 1, count = list.Count }));
     }
 
     /// <summary>"Half cover, 61 percent, 4 tiles north-east, 3 north 2 east, costs 3 of 6 movement" — the five
@@ -1285,7 +1321,8 @@ internal static class Scanner
     private static string FiringLine(BaseUnitEntity me, FiringPositions.Spot spot)
     {
         var sb = new System.Text.StringBuilder();
-        sb.Append(Loc.T("firing.spot", new { cover = FiringPositions.CoverWord(spot.Cover), hit = spot.HitChance }));
+        var cover = FiringPositions.CoverWord(spot.Cover);
+        sb.Append(spot.HitChance < 0 ? cover : Loc.T("firing.spot", new { cover, hit = spot.HitChance }));
         sb.Append(", ").Append(spot.Cost == 0
             ? Loc.T("firing.here")
             : InteractableDescriber.DirectionAndDistance(me.Position, spot.Position));
@@ -1383,18 +1420,23 @@ internal static class Scanner
 
         var cell = list[idx];
         _blastNode = cell.Node;
-        Accessibility.TileExplorer.PlantOn(cell.Position, announce: false);
+        SpeakPosition(cell.Node, idx, list.Count);
+    }
 
-        var sb = new System.Text.StringBuilder();
-        sb.Append(Accessibility.UnitNames.Of(cell.Seed));
-        sb.Append(", ").Append(Loc.T(cell.Enemies == 1 ? "blast.enemies_one" : "blast.enemies", new { count = cell.Enemies }));
-        // Friendly fire speaks only when there IS some — silence means clear, the same rule the reachability and
-        // cover words follow. The full per-target readout stays on the cursor (Delete) and the aim tail.
-        if (cell.Allies > 0)
-            sb.Append(", ").Append(Loc.T(cell.Allies == 1 ? "blast.allies_one" : "blast.allies", new { count = cell.Allies }));
-        sb.Append(", ").Append(InteractableDescriber.DirectionAndDistance(ScanFrom(), cell.Position));
-        sb.Append(", ").Append(Loc.T("nav.position", new { index = idx + 1, count = list.Count }));
-        Speak(sb.ToString());
+    private static void SpeakPosition(CustomGridNodeBase node, int idx, int count)
+    {
+        var ability = Game.Instance.SelectedAbilityHandler.Ability;
+        var origin = Game.Instance.VirtualPositionController.GetDesiredPosition(ability.Caster);
+        TileExplorer.PlantOn(node.Vector3Position, announce: false);
+        if (!ReferenceEquals(MapCursor.Node, node)) return;
+        var line = InteractableDescriber.DirectionAndDistance(origin, node.Vector3Position);
+        if (MovementAim.Visible(node) && node.GetUnit() is BaseUnitEntity unit && unit.IsVisibleForPlayer)
+            line = UnitNames.Of(unit) + ", " + line;
+        var geometry = AoEPreview.CursorTail(node);
+        var targets = Combat.AimRead.CursorReadout(false);
+        if (!string.IsNullOrEmpty(geometry)) line += ". " + geometry;
+        if (!string.IsNullOrEmpty(targets)) line += ". " + targets;
+        Speak(line + ", " + Loc.T("nav.position", new { index = idx + 1, count }));
     }
 
     private static int Wrap(int i, int n) => ((i % n) + n) % n;

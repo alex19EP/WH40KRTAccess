@@ -20,6 +20,8 @@ namespace RTAccess.Settings
             // a non-English text locale (the voice-over ships in English only) or a muted voice slider.
             // See RTAccess/Accessibility/VoiceOver.cs.
             var speechCat = ModSettingsRegistry.EnsureCategory("speech", "Speech", "category.speech");
+            if (speechCat.GetByKey("combat_repeats") == null)
+                speechCat.Add(new BoolSetting("combat_repeats", "Limit repeating combat barks", false, "speech.combat_repeats"));
             if (speechCat.GetByKey("voiced_lines") == null)
                 speechCat.Add(new BoolSetting("voiced_lines", "Let voice-over replace speech", true, "speech.voiced_lines"));
 

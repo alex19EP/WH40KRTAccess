@@ -49,7 +49,18 @@ internal static class MapCursor
     /// review buffer to decide which of the two review tools the player touched last (<c>BufferManager.ReviewedUnit</c>).</summary>
     public static int TouchedFrame { get; private set; } = -1;
 
-    public static void Set(CustomGridNodeBase node) { _node = node; _point = null; TouchedFrame = Time.frameCount; }
+    private static void Touch()
+    {
+        TouchedFrame = Time.frameCount;
+        Targeting.Choose(cursor: true);
+    }
+
+    public static void Set(CustomGridNodeBase node)
+    {
+        _node = node;
+        _point = null;
+        Touch();
+    }
 
     /// <summary>Plant on the grid node nearest a world point — the scanner's Home/Slash "cursor to selection".
     /// Returns false (and keeps the previous node) when the point is off-graph, so planting onto an off-mesh item
@@ -61,7 +72,7 @@ internal static class MapCursor
         if (node == null) return false;
         _node = node;
         _point = null;
-        TouchedFrame = Time.frameCount;
+        Touch();
         return true;
     }
 
@@ -76,7 +87,7 @@ internal static class MapCursor
         if (node == null) return false;
         _node = node;
         _point = new Vector3(worldPos.x, node.Vector3Position.y, worldPos.z);
-        TouchedFrame = Time.frameCount;
+        Touch();
         return true;
     }
 

@@ -122,10 +122,11 @@ check:
 games:
     @foreach ($g in @(@{n="rt"; p="{{rt_managed}}"}, @{n="dh"; p="{{dh_managed}}"})) { $mark = if (Test-Path $g.p) { "OK     " } else { "MISSING" }; $sel = if ($g.n -eq "{{game}}") { "*" } else { " " }; Write-Host "$sel $($g.n)  $mark  $($g.p)" }
 
-# Run the graph-core unit tests. Invokes the tests csproj DIRECTLY — never the slnx,
+# Run the graph and map tests. Invoke each test project directly — never the slnx,
 # whose Deploy target (AfterTargets=Build) would fight the UMM-locked RTAccess.dll.
 test:
     dotnet test tests/Access.Core.Tests/Access.Core.Tests.csproj
+    dotnet test tests/RTAccess.Tests/RTAccess.Tests.csproj
 
 # Build the native Prism speech library from the third_party/prism submodule into
 # build/native/prism.dll. `dotnet build` runs this automatically (it short-circuits in ~0.15s

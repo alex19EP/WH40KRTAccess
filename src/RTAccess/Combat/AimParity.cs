@@ -57,7 +57,7 @@ internal static class AimParity
         if (unit == null || ability == null) return false;
         if (!unit.IsInCombat || !unit.IsVisibleForPlayer || unit.LifeState.IsDead) return false;
         var hb = Locate(unit);
-        if (hb != null && hb.UnitState.Ability.Value != null)
+        if (hb != null && hb.UnitState.Ability.Value == ability && hb.m_AbilityTargetUIData.Value.IsContourTarget == data.IsContourTarget)
         {
             try { return hb.CalculateCanHit(); }
             catch (Exception e) { Main.Log?.Log("AimParity VM gate threw, using fallback: " + e.Message); }
@@ -101,7 +101,8 @@ internal static class AimParity
     /// transforms: the ricochet/redirect damage mask (VM:148-150) and the kill test (VM:144).</summary>
     public readonly struct Shot
     {
-        public readonly bool HitAlways;
+        public readonly bool HitAlways, Indirect;
+        public bool IconOnly => AimChoice.IconOnly(HitAlways, HitChance);
         public readonly float HitChance;        // with-avoidance (what the overtip's % shows)
         public readonly float InitialHitChance; // before avoidance
         public readonly int MinDamage, MaxDamage;
@@ -112,7 +113,8 @@ internal static class AimParity
         public Shot(AbilityTargetUIData d, BaseUnitEntity u)
         {
             // Ricochet/redirected targets: the screen blanks damage to '???'/0 (VM:148-150). Mirror that mask.
-            DamageUnknown = d.IsAbilityRedirected || (UnitPredictionManager.Instance?.IsUnitIndirectPreviewTarget(u) ?? false)
+            Indirect = UnitPredictionManager.Instance?.IsUnitIndirectPreviewTarget(u) ?? false;
+            DamageUnknown = d.IsAbilityRedirected || Indirect
                 || (d.MaxDamage > 0 && Kingmaker.Blueprints.Root.UIConfig.Instance.IsDamagePredictionHidden(u));
             MinDamage = DamageUnknown ? 0 : d.MinDamage;
             MaxDamage = DamageUnknown ? 0 : d.MaxDamage;

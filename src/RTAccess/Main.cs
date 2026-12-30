@@ -98,6 +98,7 @@ public static class Main {
             // Voice the player ship's per-sector shield hits in space combat — the one attack detail the
             // game log omits (the sighted cue is the shield-diamond flash). Persistent subscriber;
             // unsubscribed below. Phase 1 of docs/plans/inertial-broadsiding-tsiolkovsky.md.
+            EventBus.Subscribe(CombatEvents.Instance);
             EventBus.Subscribe(SpaceCombatEvents.Instance);
             // Build the review-buffer set (Alt+arrows query a unit's live HP/AP/defenses/buffs without losing
             // UI focus); resolvers read the live selected unit / combat target each refresh.
@@ -394,6 +395,7 @@ public static class Main {
         EventBus.Unsubscribe(SpaceEvents.Instance);
         EventBus.Unsubscribe(WarpEvents.Instance);
         EventBus.Unsubscribe(SpaceNotifications.Instance);
+        EventBus.Unsubscribe(CombatEvents.Instance);
         EventBus.Unsubscribe(SpaceCombatEvents.Instance);
         Speaker.Stop();
         Speaker.Shutdown();

@@ -103,7 +103,7 @@ internal sealed class UnitBuffer : Buffer
 
     // "Bleeding x2, 3 rounds" / "Hidden, permanent" / "Stunned". The buff name is game text; the rank /
     // permanent / rounds annotations resolve through the locale table.
-    private static string BuffLine(Buff buff)
+    internal static string Badge(Buff buff)
     {
         string line = buff.Name;
 
@@ -119,6 +119,12 @@ internal sealed class UnitBuffer : Buffer
         }
         else if (buff.Rank > 1) line += " " + Loc.T("buffer.rank", new { rank = buff.Rank });
 
+        return line;
+    }
+
+    private static string BuffLine(Buff buff)
+    {
+        string line = Badge(buff);
         if (buff.IsPermanent) line += ", " + Loc.T("buffer.permanent");
         else if (buff.ExpirationInRounds > 0) line += ", " + Loc.T("buffer.rounds", new { rounds = buff.ExpirationInRounds });
 

@@ -69,7 +69,7 @@ internal static class TileExplorer
     public static void ReAnnounce()
     {
         if (RTAccess.UI.Navigation.HasFocus) return;   // HUD owns the keys; the primary cursor reads stand down (Shift+arrows stay live)
-        if (EnsurePlanted(out _)) Announce();
+        if (EnsurePlanted(out _)) { Targeting.Choose(cursor: true); Announce(); }
     }
 
     /// <summary>Recenter the cursor on the anchor unit and read its tile. In free mode it lands on the anchor's

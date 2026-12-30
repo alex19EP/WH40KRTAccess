@@ -67,7 +67,8 @@ internal static class BlastPlan
             try
             {
                 var ability = Armed;
-                if (ability == null) return false;
+                if (ability == null || TacticalAreas.IsZone(ability) || MovementAim.IsPointMove(ability)) return false;
+                if (ability.CanTargetFriends && !ability.CanTargetEnemies) return false;
                 var prov = ability.GetPatternSettings();
                 return prov?.Pattern != null;
             }

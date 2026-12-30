@@ -1,214 +1,194 @@
+using System;
 using System.Collections.Generic;
-using Kingmaker;                                   // Game
-using Kingmaker.Controllers.GlobalMap;             // SectorMapController
-using Kingmaker.Globalmap.SectorMap;               // SectorMapObjectEntity, SectorMapPassageEntity
-using RTAccess.Exploration;                         // Geo
-using RTAccess.Localization;                        // Loc
-using RTAccess.UI;                                  // Navigation
-using Access.Core.Graph;                            // ControlId
-using UnityEngine;                                  // Mathf, Vector3
+using System.Linq;
+using Access.Core.Graph;
+using Kingmaker;
+using Kingmaker.Code.UI.MVVM.VM.Overtips.SectorMap;
+using Kingmaker.Code.UI.MVVM.VM.Tooltip.Templates;
+using Kingmaker.Globalmap.SectorMap;
+using RTAccess.UI;
 
-namespace RTAccess.Screens
+namespace RTAccess.Screens;
+
+public sealed partial class SectorMapScreen
 {
-    /// <summary>
-    /// The sector-map LINK WALK: explore the warp-route graph link by link off the ONE selection the Systems list
-    /// already carries — no second UI, just movement keys layered on the graph focus. <b>m / Shift+m</b> step to
-    /// the next / previous explored link of the current ANCHOR; <b>/</b> re-anchors on the selected system ("explore
-    /// links from here"); <b>c</b> snaps the anchor back to the ship's current system. The anchor starts at your
-    /// current system; walking to a link and re-anchoring on it lets you go onward, hop by hop — the piece
-    /// WrathAccess's connection cycle never had. Every step moves the graph focus (so Enter's Travel/Create/Upgrade
-    /// verbs act on whatever you walked to) and speaks the link plus a jumps-from-your-position readout, so the walk
-    /// doubles as a route sense without a tree.
-    ///
-    /// Parity: only EXPLORED links (via <see cref="SectorMapScreen.ExploredNeighbors"/>) — never topology a sighted
-    /// player can't see. Keys live in <see cref="RTAccess.Input.InputCategory.WorldMap"/>, declared by
-    /// <see cref="SectorMapScreen"/>, so they exist only on the sector map. READ/navigation only (no game mutation),
-    /// so they work mid-jump too — the acting verbs do their own Interactive gating.
-    /// </summary>
-    internal static class SectorMapWalk
+    internal static SectorMapScreen Active => ScreenManager.Current as SectorMapScreen;
+
+    private readonly Stack<string> _history = new Stack<string>();
+    private string _ship, _anchor, _pendingFocus;
+    private bool _blurred;
+
+    // A warp encounter can temporarily unload the map. A different save owns
+    // a different WarpTravelState, even when the visible system IDs coincide.
+    private WeakReference<WarpTravelState> _voyage;
+
+    public override void OnPush()
     {
-        // The system whose links m/Shift+m walk. null → resolves to the ship's current system (the default anchor).
-        private static SectorMapObjectEntity _anchor;
-
-        // The ship's current system the last time we looked. A warp jump moves the ship WITHOUT re-pushing the
-        // sector map (it stays open showing the route), so OnPush/Reset never fires and a stale _anchor set before
-        // the trip (via c or /) would leave m walking the system we LEFT. When the current system changes we drop
-        // the anchor so the walk re-centres on where we actually are now.
-        private static SectorMapObjectEntity _lastCurrent;
-
-        private static SectorMapController Ctrl => Game.Instance?.SectorMapController;
-
-        /// <summary>Reset on screen (re)open (OnPush) so a stale anchor never carries across visits.</summary>
-        internal static void Reset() { _anchor = null; _lastCurrent = null; }
-
-        /// <summary>Re-sync to the ship's current system, dropping a stale anchor if we jumped since last time.
-        /// Called at the top of every handler so a mid-walk warp can never leave m walking the old system.
-        /// Returns the (new) current system.</summary>
-        private static SectorMapObjectEntity SyncCurrent()
+        var state = Game.Instance?.Player?.WarpTravelState;
+        if (state == null || _voyage == null || !_voyage.TryGetTarget(out var old) || old != state)
         {
-            var cur = Ctrl?.CurrentStarSystem;
-            if (cur != null && cur != _lastCurrent)
+            _destination = null;
+            _safest = false;
+            _results = null;
+            _voyage = state == null ? null : new WeakReference<WarpTravelState>(state);
+        }
+        _ship = _anchor = _pendingFocus = _openRumour = null;
+        _beforeScan = null;
+        _requestedRoute = null;
+        _history.Clear();
+        _blurred = _showResults = false;
+        _category = 0;
+        _query = "";
+    }
+
+    // Runs after the navigator attaches, including when a modal (arrival dossier,
+    // directory, search) closes. Never move a covering screen's cursor.
+    public override void OnUpdate()
+    {
+        var ship = Ctrl?.CurrentStarSystem;
+        if (ship == null) return;
+        if (_ship != ship.UniqueId || _anchor == null)
+        {
+            _ship = ship.UniqueId;
+            if (_destination == _ship) _destination = null;
+            _history.Clear();
+            _anchor = _ship;
+            _pendingFocus = LinkKey(_ship, _ship);
+        }
+        if (_pendingFocus != null)
+        {
+            Navigation.FocusNode(ControlId.Structural(_pendingFocus));
+            _pendingFocus = null;
+            _blurred = false;
+        }
+        else if (Navigation.HasFocus) _blurred = false;
+    }
+
+    private static bool Charted(SectorMapPassageEntity passage)
+        => passage?.IsExplored == true && passage.View != null && passage.View.IsVisible;
+
+    private static string VisitLabel(SectorMapObjectEntity e)
+        => Loc.T(e.IsVisited ? "sectormap.visited" : "sectormap.unvisited");
+
+    private static string LinkKey(string anchor, string target) => "link:" + anchor + ":" + target;
+
+    private void OpenDossier(SectorMapObject v)
+        => TooltipChooser.OpenTemplate(SystemName(v), new TooltipTemplateGlobalMapSystem(v), lead: SystemDetail(v));
+
+    private void AddSystem(GraphBuilder b, string key, SectorMapObject v,
+        Dictionary<string, OvertipEntitySystemVM> tips, Func<string> label = null,
+        Action<int> adjust = null)
+    {
+        tips.TryGetValue(v.Data.UniqueId, out var tip);
+        var vt = GraphNodes.Button(label ?? (() => SystemLabel(v, tip)), () => Activate(v, tip));
+        vt.OnTooltip = () => OpenDossier(v);
+        if (adjust != null) vt.OnAdjust = (direction, _) => adjust(direction);
+        b.AddItem(ControlId.Referenced(v.Data, key), vt);
+    }
+
+    private static List<(SectorMapObjectEntity system, SectorMapPassageEntity passage)> Nearest(
+        SectorMapObjectEntity origin, Dictionary<string, SectorMapObject> live)
+        => ExploredNeighbors(origin).Where(n => live.ContainsKey(n.system.UniqueId))
+            .OrderBy(n => (n.system.Position - origin.Position).sqrMagnitude)
+            .ThenBy(n => n.system.UniqueId, StringComparer.Ordinal).ToList();
+
+    private void BuildConnections(GraphBuilder b, Dictionary<string, SectorMapObject> live,
+        Dictionary<string, OvertipEntitySystemVM> tips)
+    {
+        b.BeginStop("connections").PushContext(Loc.T("sectormap.connections"), role: Loc.T("role.list"));
+        if (_anchor != null && _anchor != _ship && !live.ContainsKey(_anchor) && live.ContainsKey(_ship))
+        {
+            _anchor = _ship;
+            _history.Clear();
+            _pendingFocus = LinkKey(_ship, _ship);
+        }
+        if (_anchor == null || !live.TryGetValue(_anchor, out var from))
+        {
+            b.AddLabel(ControlId.Structural("link:none"), () => Loc.T("sectormap.no_systems"));
+            b.PopContext();
+            return;
+        }
+        var links = Nearest(from.Data, live);
+        tips.TryGetValue(_anchor, out var originTip);
+        string AnchorLabel()
+        {
+            var status = _anchor == _ship ? Loc.T("sectormap.here") : Loc.T("sectormap.exploring");
+            var line = SystemLabel(from, originTip, status) + ". " + Loc.T("sectormap.link_count", new { count = links.Count });
+            if (_anchor == _ship && CanScan()) line += ". " + Loc.T("sectormap.scan_ready");
+            return line;
+        }
+        AddSystem(b, LinkKey(_anchor, _anchor), from, tips, AnchorLabel, Explore);
+        foreach (var (system, passage) in links)
+        {
+            var v = live[system.UniqueId];
+            tips.TryGetValue(system.UniqueId, out var tip);
+            string LinkLabel()
             {
-                _lastCurrent = cur;
-                _anchor = null; // ship moved — forget the pre-jump anchor, re-centre on the new current system
+                string state = system.UniqueId == _ship ? Loc.T("sectormap.here") : VisitLabel(system);
+                string route = DifficultyWord(passage.CurrentDifficulty);
+                if (_anchor != _ship) route = Loc.T("sectormap.from_anchor", new { name = SystemName(from), route });
+                return SystemLabel(v, tip, state + ", " + route, from.Data.Position);
             }
-            return cur;
+            AddSystem(b, LinkKey(_anchor, system.UniqueId), v, tips, LinkLabel, Explore);
         }
+        b.PopContext();
+    }
 
-        // ---- registered handlers (InputBindings "sectormap.*") ----
-
-        internal static void Next() => Step(+1);
-        internal static void Prev() => Step(-1);
-
-        /// <summary>/ — re-anchor the walk on the currently selected system.</summary>
-        internal static void AnchorHere()
+    private void Explore(int direction)
+    {
+        if (direction > 0) { AnchorHere(); return; }
+        var live = LiveSystems();
+        while (_history.Count > 0)
         {
-            SyncCurrent(); // record where we are now, so a later step doesn't mistake this deliberate anchor for stale
-            var focused = Navigation.FocusedReference as SectorMapObjectEntity;
-            if (focused == null) { Tts.Speak(Loc.T("sectormap.walk_none"), interrupt: true); return; }
-            _anchor = focused;
-            AnnounceAnchor(focused);
+            var previous = _history.Pop();
+            if (!live.TryGetValue(previous, out var v)) continue;
+            var child = _anchor;
+            _anchor = previous;
+            bool linked = Nearest(v.Data, live).Any(n => n.system.UniqueId == child);
+            _pendingFocus = LinkKey(previous, linked ? child : previous);
+            return;
         }
+        Home();
+    }
 
-        /// <summary>
-        /// \ — PLOT the route, don't fly it. Charts the shortest explored-passage chain from the ship's current
-        /// system to the SELECTED one and moves the cursor onto the FIRST hop, so Enter's Travel verb jumps
-        /// exactly one leg. It deliberately never warps: a jump is irreversible and costs days, so the key that
-        /// means "go to the selection" on the surface can only mean "point me at the next leg" out here.
-        ///
-        /// Press it again after arriving and it re-plots from where you now are, so a multi-jump crossing is
-        /// pick-destination-once then \ , Enter, \ , Enter — the sector traversed without holding the passage
-        /// graph in your head. That is the gap the frozen nearest-first list leaves open: it orders systems by
-        /// straight-line distance, and on a passage map the nearest system can be the longest warp.
-        ///
-        /// Read-only (focus + speech) like the rest of the walk, so it answers mid-jump too.
-        /// </summary>
-        internal static void RouteToSelection()
+    internal void AnchorHere()
+    {
+        if (!(Navigation.FocusedReference is SectorMapObjectEntity target))
+        { Tts.Speak(Loc.T("sectormap.walk_none"), interrupt: true); return; }
+        if (target.UniqueId != _anchor)
         {
-            var cur = SyncCurrent();
-            var target = Navigation.FocusedReference as SectorMapObjectEntity;
-            if (cur == null || target == null) { Tts.Speak(Loc.T("sectormap.walk_none"), interrupt: true); return; }
-            if (target.UniqueId == cur.UniqueId)
-            { Tts.Speak(Loc.T("sectormap.plot_here", new { name = Name(cur) }), interrupt: true); return; }
-
-            var route = SectorMapScreen.RouteFromCurrent(target);
-            if (route.Count == 0)
-            { Tts.Speak(Loc.T("sectormap.plot_none", new { name = Name(target) }), interrupt: true); return; }
-
-            var hop = route[0];
-            FocusSystem(hop.system);
-            // ExploredNeighbors only ever yields explored passages, so the difficulty is always there — but this
-            // runs straight off a keypress with no Safe() wrapper above it, so it must not be the thing that throws.
-            string difficulty = hop.passage != null
-                ? SectorMapScreen.DifficultyWord(hop.passage.CurrentDifficulty) : "";
-            Tts.Speak(route.Count == 1
-                ? Loc.T("sectormap.plot_one", new { name = Name(target), difficulty })
-                : Loc.T("sectormap.plot_next",
-                    new { dest = Name(target), jumps = route.Count, name = Name(hop.system), difficulty }),
-                interrupt: true);
+            if (_anchor != null) _history.Push(_anchor);
+            _anchor = target.UniqueId;
         }
+        LandOnLink(_anchor);
+    }
 
-        /// <summary>c — snap the anchor back to the ship's current system and focus it.</summary>
-        internal static void Home()
-        {
-            var cur = SyncCurrent();
-            if (cur == null) { Tts.Speak(Loc.T("sectormap.walk_none"), interrupt: true); return; }
-            _anchor = cur;
-            FocusSystem(cur);
-            Tts.Speak(Loc.T("sectormap.walk_home", new { name = Name(cur) }), interrupt: true);
-        }
+    internal void Home()
+    {
+        _history.Clear();
+        _anchor = Ctrl?.CurrentStarSystem?.UniqueId;
+        if (_anchor != null) LandOnLink(_anchor);
+    }
 
-        // ---- guts ----
+    private void LandOnLink(string id)
+    {
+        var key = LinkKey(_anchor, id);
+        if (Equals((Navigation.Active as GraphNavigator)?.FocusedNodeId?.StructuralKey, key))
+            Navigation.AnnounceCurrent();
+        else _pendingFocus = key;
+    }
 
-        private static SectorMapObjectEntity ResolveAnchor()
-        {
-            var cur = SyncCurrent(); // drops a stale anchor if the ship jumped since the last step
-            return _anchor ?? cur;
-        }
-
-        private static void Step(int dir)
-        {
-            var anchor = ResolveAnchor();
-            if (anchor == null) { Tts.Speak(Loc.T("sectormap.walk_none"), interrupt: true); return; }
-
-            var list = ConnectionList(anchor); // [anchor] + explored neighbours, nearest-first (anchor is index 0)
-            if (list.Count <= 1)
-            {
-                Tts.Speak(Loc.T("sectormap.walk_no_links", new { name = Name(anchor) }), interrupt: true);
-                return;
-            }
-
-            var cur = Navigation.FocusedReference as SectorMapObjectEntity;
-            int i = cur != null ? IndexOf(list, cur) : -1;
-            i = i < 0 ? (dir > 0 ? 0 : list.Count - 1) : Mathf.Clamp(i + dir, 0, list.Count - 1);
-
-            var landed = list[i];
-            FocusSystem(landed.system);
-            AnnounceStep(landed, anchor, i, list.Count);
-        }
-
-        private static int IndexOf(List<(SectorMapObjectEntity system, SectorMapPassageEntity passage)> list,
-            SectorMapObjectEntity sys)
-        {
-            for (int i = 0; i < list.Count; i++)
-                if (list[i].system == sys) return i;
-            return -1;
-        }
-
-        // [anchor (passage null)] + its explored neighbours, sorted by distance from the anchor so the anchor
-        // (distance 0) is always index 0 — the "you are exploring from here" home base of the cycle (WA parity).
-        private static List<(SectorMapObjectEntity system, SectorMapPassageEntity passage)> ConnectionList(
-            SectorMapObjectEntity anchor)
-        {
-            var list = new List<(SectorMapObjectEntity system, SectorMapPassageEntity passage)> { (anchor, null) };
-            list.AddRange(SectorMapScreen.ExploredNeighbors(anchor));
-            Vector3 origin = anchor.Position;
-            list.Sort((a, b) => Geo.Distance(origin, a.system.Position).CompareTo(Geo.Distance(origin, b.system.Position)));
-            return list;
-        }
-
-        private static void FocusSystem(SectorMapObjectEntity sys)
-        {
-            // Structural-key match: the Systems-list node is ControlId.Referenced(Data, "sms:" + uid); focus
-            // reconciles by structural key alone, so a Structural id with the same key lands on it. announce:false —
-            // we speak our own richer walk line instead of the flat list label.
-            if (sys != null) Navigation.FocusNode(ControlId.Structural("sms:" + sys.UniqueId), announce: false);
-        }
-
-        // ---- announcements ----
-
-        private static void AnnounceStep((SectorMapObjectEntity system, SectorMapPassageEntity passage) item,
-            SectorMapObjectEntity anchor, int index, int count)
-        {
-            if (item.system == anchor)
-                Tts.Speak(Loc.T("sectormap.walk_at_anchor", new { name = Name(item.system), index = index + 1, count }),
-                    interrupt: true);
-            else
-                Tts.Speak(Loc.T("sectormap.walk_link", new
-                {
-                    name = Name(item.system),
-                    difficulty = SectorMapScreen.DifficultyWord(item.passage.CurrentDifficulty),
-                    index = index + 1,
-                    count
-                }), interrupt: true);
-        }
-
-        private static void AnnounceAnchor(SectorMapObjectEntity anchor)
-        {
-            int links = SectorMapScreen.ExploredNeighbors(anchor).Count;
-            if (links == 0) { Tts.Speak(Loc.T("sectormap.walk_no_links", new { name = Name(anchor) }), interrupt: true); return; }
-            int jumps = SectorMapScreen.JumpsFromCurrent(anchor);
-            if (jumps <= 0)
-                Tts.Speak(Loc.T("sectormap.walk_anchor_home", new { name = Name(anchor), count = links }), interrupt: true);
-            else
-                Tts.Speak(Loc.T("sectormap.walk_anchor", new { name = Name(anchor), count = links, jumps }), interrupt: true);
-        }
-
-        private static string Name(SectorMapObjectEntity e)
-        {
-            var v = e?.View;
-            return v != null && v.IsExploredOrHasQuests && !string.IsNullOrWhiteSpace(v.Name)
-                ? v.Name : Loc.T("sectormap.unknown_system");
-        }
+    internal void Step(int direction)
+    {
+        var live = LiveSystems();
+        if (_anchor == null || !live.TryGetValue(_anchor, out var from)) { Home(); return; }
+        var list = Nearest(from.Data, live).Select(n => n.system.UniqueId).ToList();
+        if (list.Count == 0)
+        { Tts.Speak(Loc.T("sectormap.walk_no_links", new { name = SystemName(from) }), interrupt: true); return; }
+        list.Insert(0, _anchor);
+        var index = list.IndexOf((Navigation.FocusedReference as SectorMapObjectEntity)?.UniqueId);
+        if (index < 0) index = direction > 0 ? 0 : list.Count - 1;
+        else index = Math.Max(0, Math.Min(index + direction, list.Count - 1));
+        LandOnLink(list[index]);
     }
 }

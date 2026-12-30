@@ -5,7 +5,6 @@ using Kingmaker.Code.UI.MVVM.VM.NavigatorResource;          // SectorMapBottomHu
 using Kingmaker.Code.UI.MVVM.VM.Overtips.SectorMap;          // OvertipEntitySystemVM, SectorMapOvertipsVM
 using Kingmaker.Code.UI.MVVM.VM.SectorMap;                   // SectorMapVM
 using Kingmaker.Code.UI.MVVM.VM.ServiceWindows;              // ServiceWindowsType
-using Kingmaker.Code.UI.MVVM.VM.Tooltip.Templates;          // TooltipTemplateGlobalMapSystem (the Space readout)
 using Kingmaker.Code.UI.MVVM.VM.Space;                       // SpaceStaticPartVM, SpaceStaticComponentType
 using Kingmaker.Controllers.GlobalMap;                       // SectorMapController
 using Kingmaker.GameCommands;                                // GameCommandQueue.CreateNewWarpRoute / LowerWarpRouteDifficulty
@@ -21,46 +20,16 @@ using UnityEngine;
 
 namespace RTAccess.Screens
 {
-    /// <summary>
-    /// The SECTOR MAP — the warp/galaxy view (<c>GameModeType.GlobalMap</c>, a <see cref="BlueprintSectorMapArea"/>):
-    /// the ship among star-system NODES joined by warp PASSAGES. The galaxy-scale sibling of
-    /// <see cref="SystemMapScreen"/> (in-system) and built to the same recipe: a flat, frozen, nearest-first list
-    /// of graph nodes, labels mirroring the overtip card, verbs driving the game's own VM/controller.
-    ///
-    /// Three Tab stops:
-    /// <b>Systems</b> — every known system (<c>IsExploredOrHasQuests</c>, the card-visibility gate), order FROZEN
-    /// nearest-first at area entry (the WA no-reshuffle-under-the-cursor lesson). The label mirrors the card:
-    /// name, status word (here / visited / reachable+route / no route), colony/quest/rumour flags, bearing +
-    /// distance. Enter opens a verb submenu (Travel / Enter system) driven through the overtip VM's own methods.
-    /// <b>Status</b> — Navigator's Resource, current system, travel/scan state.
-    /// <b>Actions</b> — scan from here, exit to ship, ship customization, service windows, log review.
-    ///
-    /// UNFOCUSED by default (the camera keeps the arrows; Tab enters the list), like the system map. Verbs act
-    /// only while the sector map is the CURRENT mode and NOT mid-jump / under a dialog (<see cref="Interactive"/>);
-    /// READING (labels/status) stays live throughout, including during a jump — only the verbs gate. Warp travel
-    /// is non-cancellable once started (the game exposes no abort), so there is deliberately no "stop travel" verb.
-    ///
-    /// Passive narration (entering/leaving warp, scan results, route changes) is owned by
-    /// <see cref="RTAccess.Accessibility.WarpEvents"/>, the <see cref="RTAccess.Accessibility.SpaceEvents"/> sibling.
-    ///
-    /// Status: BUILT FROM THE DECOMPILE, UNTESTED IN-HARNESS (warp travel is quest-gated). Items flagged
-    /// TODO(harness) below need live verification before they are trusted — see
-    /// docs/plans/warp-sector-map-accessibility.md §"In-game test checklist".
-    /// </summary>
-    public sealed class SectorMapScreen : Screen
+    /// <summary>The Koronus Expanse. The ship, exploration anchor and planned destination
+    /// are independent. Only the ship's actual position can authorize a game action.</summary>
+    public sealed partial class SectorMapScreen : Screen
     {
+        public SectorMapScreen() { Wrap = true; }
         public override string Key => "ctx.sectormap";
         public override string ScreenName => Loc.T("sectormap.screen");
-        public override int Layer => 0;                     // base context, sibling of ctx.systemmap / ctx.ingame
-        public override bool StartUnfocused => true;        // camera keeps the arrows; Tab enters the list
-
-        // Type-ahead letter-search is OFF here: the link-walk keys (m / Shift+m step links, c = home) are bare
-        // letters that the Systems-list search would otherwise swallow. Search isn't worth much on the sector map
-        // (the frozen nearest-first list + the walk cover navigation), so we drop it to free the letters.
+        public override bool StartUnfocused => _blurred;
         public override bool AllowsTypeahead => false;
 
-        // Declares the WorldMap input category (alongside UI) so the sector-map link-walk keys (registered as
-        // "sectormap.*" in InputBindings, handled by SectorMapWalk) are live ONLY while this screen is on top.
         private static readonly IReadOnlyList<RTAccess.Input.InputCategory> Categories =
             new[] { RTAccess.Input.InputCategory.UI, RTAccess.Input.InputCategory.WorldMap };
         public override IReadOnlyList<RTAccess.Input.InputCategory> InputCategories => Categories;
@@ -87,63 +56,25 @@ namespace RTAccess.Screens
                 // exist and the raw CurrentMode read would silently disable every verb under one.
                 if (ControlState.EffectiveMode != GameModeType.GlobalMap) return false;
                 var vm = Sector();
-                if (vm == null) return true; // no VM to consult → assume actable (defensive; IsActive already true)
-                return vm.IsTraveling.Value != true && vm.IsDialogActive.Value != true;
+                return vm != null && Game.Instance?.SectorMapTravelController?.IsTravelling == false
+                    && !vm.IsTraveling.Value && !vm.IsDialogActive.Value
+                    && !vm.IsScanning.Value && Ctrl?.IsScanning == false
+                    && Game.Instance?.SectorMapTravelController?.IsInArrival == false;
             }
         }
-
-        // ---- frozen list order (nearest-first at entry; newcomers append, also by distance) ----
-
-        private readonly List<string> _order = new List<string>();  // entity UniqueIds, stable across renders
-        private object _orderArea;                                   // the area the order was built for
-
-        public override void OnPush()
-        {
-            _order.Clear();
-            _orderArea = null;
-            SectorMapWalk.Reset();
-        }
-
-        // ---- the graph ----
 
         public override void Build(GraphBuilder b)
         {
-            var game = Game.Instance;
-            var staticPart = game?.RootUiContext?.SpaceVM?.StaticPartVM;
-            if (game == null || staticPart == null) return;
-
+            var staticPart = Game.Instance?.RootUiContext?.SpaceVM?.StaticPartVM;
+            if (staticPart == null) return;
             var live = LiveSystems();
-            SyncOrder(live);
             var overtips = OvertipsByEntity();
+            BuildConnections(b, live, overtips);
+            BuildDirectory(b, live, overtips);
+            BuildPlan(b, live, overtips);
+            BuildRumours(b, live, overtips);
 
-            // -- Systems --
-            b.BeginStop("systems").PushContext(Loc.T("sectormap.systems"), role: "list");
-            bool any = false;
-            foreach (var uid in _order)
-            {
-                if (!live.TryGetValue(uid, out var view)) continue; // gone from the visible set; stays in order
-                var v = view; // capture per iteration
-                overtips.TryGetValue(uid, out var vm);
-                var overtipVm = vm;
-                var vt = GraphNodes.Button(
-                    () => SystemLabel(v, overtipVm),
-                    () => Activate(v, overtipVm));
-                // Space → the sighted right-click card itself (TooltipTemplateGlobalMapSystem: the unknown-
-                // system plate for unvisited, colonization/quests/rumours/enemies/planets/objects/anomalies
-                // for visited — the template carries the visited gate, so parity is its own), preceded by our
-                // translation of the map's VISUAL channels (route status + the drawn links) as the lead line.
-                vt.OnTooltip = () => TooltipChooser.OpenTemplate(SystemName(v),
-                    new TooltipTemplateGlobalMapSystem(v), lead: SystemDetail(v));
-                b.AddItem(ControlId.Referenced(v.Data, "sms:" + uid), vt);
-                any = true;
-            }
-            if (!any)
-                b.AddItem(ControlId.Structural("sms:none"), GraphNodes.Button(
-                    () => Loc.T("sectormap.no_systems"), () => { }, () => false));
-            b.PopContext();
-
-            // -- Status --
-            b.BeginStop("status").PushContext(Loc.T("sectormap.status"), role: "list");
+            b.BeginStop("status").PushContext(Loc.T("sectormap.status"), role: Loc.T("role.list"));
             b.AddLabel(ControlId.Structural("status:nav"), NavigatorResourceLine);
             b.AddLabel(ControlId.Structural("status:current"), CurrentSystemLine);
             b.AddLabel(ControlId.Structural("status:state"), TravelStateLine);
@@ -152,37 +83,26 @@ namespace RTAccess.Screens
             if (Accessibility.SpaceNotifications.ColonyEventLine() != null)
                 b.AddLabel(ControlId.Structural("status:colony"),
                     () => Accessibility.SpaceNotifications.ColonyEventLine());
-            // The floating rumour circles the sighted map draws in world space (hover = the objective title).
-            // They are anchored to areas, not systems, so the per-system rumour flags never cover them; one
-            // line each with a bearing from the ship. Read off the game's own rumour overtip VMs, gated on
-            // their live IsVisible — never a marker the sighted map isn't currently drawing.
-            int ri = 0;
-            foreach (var line in RumourLines())
-            {
-                var l = line; // capture
-                b.AddLabel(ControlId.Structural("status:rumour:" + ri++), () => l);
-            }
-            b.PopContext();
-
-            // -- Actions --
-            b.BeginStop("actions").PushContext(Loc.T("sectormap.actions"), role: "list");
             b.AddItem(ControlId.Structural("act:scan"), GraphNodes.Button(
-                () => Loc.T("sectormap.act_scan"),
-                () => { if (Interactive) Hud()?.ScanSystem(); },
-                () => Hud()?.IsScanAvailable.Value == true));
+                () => Loc.T("sectormap.act_scan"), Scan, CanScan));
+            BuildScanResults(b, live, overtips);
+            if (_destination != null && live.ContainsKey(_destination))
+                b.AddItem(ControlId.Structural("status:plan"), GraphNodes.Button(
+                    () => Loc.T("sectormap.destination", new { name = SystemName(live[_destination]) }), FocusPlan));
             b.AddItem(ControlId.Structural("act:exit"), GraphNodes.Button(
                 () => Loc.T("sectormap.act_exit"),
                 () => { if (Interactive) Hud()?.ExitToShip(); },
-                () => Hud()?.IsExitAvailable.Value == true));
+                () => Interactive && Hud()?.IsExitAvailable.Value == true));
             b.AddItem(ControlId.Structural("act:ship"), GraphNodes.Button(
                 () => Loc.T("sectormap.act_ship"),
-                () => { if (Interactive) Hud()?.OpenShipCustomization(); }));
+                () => { if (Interactive) Hud()?.OpenShipCustomization(); },
+                () => Interactive && Hud()?.IsExitAvailable.Value == true && Hud()?.HasAccessStarshipInventory.Value == true));
             // The map HUD's own "known star systems" toggle — a mouse-only button on the sighted map, so this
             // is the only way in. Drives the same SectorMapVM method; the panel itself is AllSystemsInfoScreen.
             b.AddItem(ControlId.Structural("act:allsystems"), GraphNodes.Button(
                 () => GameText.Or(() => Kingmaker.Blueprints.Root.Strings.UIStrings.Instance.GlobalMap.AllSystems,
                     "allsystems.screen"),
-                AllSystemsInfoScreen.Toggle));
+                AllSystemsInfoScreen.Toggle, () => Interactive));
             foreach (var t in WindowButtons)
             {
                 var type = t; // capture
@@ -210,7 +130,7 @@ namespace RTAccess.Screens
             ServiceWindowsType.Augmentations,
         };
 
-        // ---- system enumeration + order ----
+        // ---- system enumeration ----
 
         private static SectorMapController Ctrl => Game.Instance?.SectorMapController;
 
@@ -239,30 +159,12 @@ namespace RTAccess.Screens
                     // game's own reveal timing: a quest activating mid-session does NOT light the sighted
                     // node until an area reload, so it must not appear here either ([[rt-visual-parity]];
                     // the overtip's UpdateEnabled uses this exact pair of flags).
-                    if (view?.Data == null || !view.IsExploredOrHasQuests || !view.IsVisible) continue;
+                    if (view?.Data == null || !view.IsVisible || !view.IsExploredOrHasQuests) continue;
                     result[view.Data.UniqueId] = view;
                 }
             }
             catch (Exception e) { Main.Log?.Log("sector systems enum failed: " + e.Message); }
             return result;
-        }
-
-        private void SyncOrder(Dictionary<string, SectorMapObject> live)
-        {
-            var area = Game.Instance?.CurrentlyLoadedArea;
-            if (!ReferenceEquals(area, _orderArea)) { _order.Clear(); _orderArea = area; }
-
-            var known = new HashSet<string>(_order);
-            var newcomers = new List<SectorMapObject>();
-            foreach (var kv in live)
-                if (!known.Contains(kv.Key)) newcomers.Add(kv.Value);
-            if (newcomers.Count == 0) return;
-
-            var origin = CurrentPos();
-            newcomers.Sort((a, b) =>
-                RTAccess.Exploration.Geo.Distance(origin, a.Data.Position)
-                    .CompareTo(RTAccess.Exploration.Geo.Distance(origin, b.Data.Position)));
-            foreach (var v in newcomers) _order.Add(v.Data.UniqueId);
         }
 
         private static Vector3 CurrentPos()
@@ -293,34 +195,37 @@ namespace RTAccess.Screens
             => view.IsExploredOrHasQuests && !string.IsNullOrWhiteSpace(view.Name)
                 ? view.Name : Loc.T("sectormap.unknown_system");
 
-        // Status + route words. Visited-ness and reachability are INDEPENDENT signals on the sighted map (the
-        // node visual vs the travel decal + route line), so both are spoken: "visited, reachable, safe route".
-        // Difficulty ONLY: the encounter % is an internal PassagesGenerator roll shown NOWHERE to sighted
-        // players, and travel time only surfaces in the history log after committing — so we reveal neither
-        // (parity; user call 2026-07-14).
-        private static string StatusWord(SectorMapObject view)
+        // On return from the verb menu the game command may still be queued.
+        // Suppress only that stale landing label, never assume the command succeeded.
+        private string _requestedRoute;
+        private int _requestedFrame;
+
+        // The card reports direct connections. Full jump counts belong in the Space dossier.
+        private string StatusWord(SectorMapObject view)
         {
             var entity = view.Data;
             var ctrl = Ctrl;
             var current = ctrl?.CurrentStarSystem;
             if (current != null && entity == current) return Loc.T("sectormap.here");
             var passage = current != null ? ctrl.FindPassageBetween(current, entity) : null;
-            string route = passage != null && passage.IsExplored
+            string route = Charted(passage)
                 ? Loc.T("sectormap.route", new { difficulty = DifficultyWord(passage.CurrentDifficulty) })
-                : Loc.T("sectormap.no_route");
-            return entity.IsVisited ? Loc.T("sectormap.visited") + ", " + route : route;
+                : _requestedRoute == entity.UniqueId && _requestedFrame == Time.frameCount
+                    ? Loc.T("sectormap.pending") : Loc.T("sectormap.no_route");
+            return VisitLabel(entity) + ", " + route;
         }
 
-        private static string SystemLabel(SectorMapObject view, OvertipEntitySystemVM overtip)
+        private string SystemLabel(SectorMapObject view, OvertipEntitySystemVM overtip,
+            string status = null, Vector3? origin = null)
         {
             try
             {
-                var parts = new List<string> { SystemName(view), StatusWord(view) };
+                var parts = new List<string> { SystemName(view), status ?? StatusWord(view) };
                 // Card flags, read from live game state (robust regardless of overtip refresh timing).
                 if (Game.Instance?.ColonizationController?.GetColony(view) != null) parts.Add(Loc.T("systemmap.has_colony"));
                 if (SafeCheckQuests(view)) parts.Add(Loc.T("systemmap.has_quest"));
                 if (SafeCheckRumours(overtip)) parts.Add(Loc.T("systemmap.has_rumour"));
-                var bearing = Bearing(CurrentPos(), view.Data.Position);
+                var bearing = Bearing(origin ?? CurrentPos(), view.Data.Position);
                 if (!string.IsNullOrEmpty(bearing)) parts.Add(bearing);
                 return string.Join(", ", parts);
             }
@@ -335,9 +240,10 @@ namespace RTAccess.Screens
         // route status word and the drawn link lines. Everything textual (quests, rumours, colonization,
         // planets, the unknown-system plate) comes from the game's own TooltipTemplateGlobalMapSystem body
         // underneath, so nothing is duplicated here.
-        private static string SystemDetail(SectorMapObject view)
+        private string SystemDetail(SectorMapObject view)
         {
-            var lines = new List<string> { StatusWord(view) };
+            var lines = new List<string> { JumpCount(view) };
+            if (view.Data != Ctrl?.CurrentStarSystem) lines.Add(StatusWord(view));
             var links = ExploredLinks(view);
             if (links != null) lines.Add(links);
             // Sentences, not newlines. A newline-separated description renders as a LIST in the tooltip body, and
@@ -384,76 +290,16 @@ namespace RTAccess.Screens
             if (ctrl == null || mine == null) return result;
             foreach (var p in ctrl.AllPassagesForSystem(mine))
             {
-                if (p == null || !p.IsExplored) continue;
+                if (!Charted(p)) continue;
                 var e1 = p.View?.StarSystem1Entity;
                 var e2 = p.View?.StarSystem2Entity;
                 var other = (e1 != null && e1.UniqueId != mine.UniqueId) ? e1
                           : (e2 != null && e2.UniqueId != mine.UniqueId) ? e2 : null;
                 var nv = other?.View;
-                if (nv == null || !nv.IsExploredOrHasQuests || string.IsNullOrWhiteSpace(nv.Name)) continue;
+                if (nv == null || !nv.IsVisible || !nv.IsExploredOrHasQuests || string.IsNullOrWhiteSpace(nv.Name)) continue;
                 result.Add((other, p));
             }
             return result;
-        }
-
-        // The shortest chain of explored-passage hops from the ship's current system to `target`, as
-        // (system, the passage crossed to reach it) pairs: index 0 is a NEIGHBOUR of the current system — the one
-        // leg you can actually warp right now — and the last entry is `target` itself. Empty when the target is
-        // the current system or no charted chain reaches it. BFS over the same parity-filtered adjacency the walk
-        // uses ([[rt-visual-parity]]), so it can never route through topology a sighted player hasn't charted.
-        //
-        // Shortest by HOP COUNT, not by danger: hops are the number the sector map already speaks ("N jumps from
-        // your position"), whereas a safest-route promise would need edge weights and would still have to explain
-        // why it sent you the long way. The leg's difficulty is spoken as the cursor lands on it, and the link
-        // walk (m) is the manual override, so the choice stays the player's.
-        internal static List<(SectorMapObjectEntity system, SectorMapPassageEntity passage)> RouteFromCurrent(
-            SectorMapObjectEntity target)
-        {
-            var route = new List<(SectorMapObjectEntity system, SectorMapPassageEntity passage)>();
-            var start = Ctrl?.CurrentStarSystem;
-            if (start == null || target == null || start.UniqueId == target.UniqueId) return route;
-
-            // uid -> how the BFS first reached it: the system it came from, and the passage it crossed.
-            var from = new Dictionary<string, (SectorMapObjectEntity prev, SectorMapPassageEntity passage)>();
-            var seen = new HashSet<string> { start.UniqueId };
-            var queue = new Queue<SectorMapObjectEntity>();
-            queue.Enqueue(start);
-            bool found = false;
-            while (queue.Count > 0 && !found)
-            {
-                var sys = queue.Dequeue();
-                foreach (var n in ExploredNeighbors(sys))
-                {
-                    if (!seen.Add(n.system.UniqueId)) continue;
-                    from[n.system.UniqueId] = (sys, n.passage);
-                    if (n.system.UniqueId == target.UniqueId) { found = true; break; }
-                    queue.Enqueue(n.system);
-                }
-            }
-            if (!found) return route;
-
-            // Walk the parent chain back from the target, then reverse — so the caller reads it outward from the
-            // ship, in the order the jumps would be flown.
-            var at = target;
-            while (at != null && at.UniqueId != start.UniqueId)
-            {
-                if (!from.TryGetValue(at.UniqueId, out var step)) { route.Clear(); return route; }  // broken chain
-                route.Add((at, step.passage));
-                at = step.prev;
-            }
-            route.Reverse();
-            return route;
-        }
-
-        // Shortest number of explored-passage hops from the ship's current system to `target`. 0 if it IS the
-        // current system, -1 if unreachable through explored links. Cheap — the explored graph is small.
-        internal static int JumpsFromCurrent(SectorMapObjectEntity target)
-        {
-            var start = Ctrl?.CurrentStarSystem;
-            if (start == null || target == null) return -1;
-            if (start.UniqueId == target.UniqueId) return 0;
-            int hops = RouteFromCurrent(target).Count;
-            return hops == 0 ? -1 : hops;
         }
 
         private static bool SafeCheckQuests(SectorMapObject view)
@@ -508,7 +354,7 @@ namespace RTAccess.Screens
                 var entity = view.Data;
                 bool isCurrent = current != null && entity == current;
                 var passage = (!isCurrent && current != null) ? ctrl.FindPassageBetween(current, entity) : null;
-                bool hasRoute = passage != null && passage.IsExplored;
+                bool hasRoute = Charted(passage);
                 bool canVisit = isCurrent && view.StarSystemToTransit != null;
                 string name = view.Name;
 
@@ -518,7 +364,7 @@ namespace RTAccess.Screens
                 // system's overtip goes inert outright (UpdateEnabled false) — so a locked system gets NO verbs
                 // at all, only the "nothing from here" row below. WarpTravel itself does NOT re-check the lock,
                 // so skipping this gate would let us command a jump the game forbids (sequence break).
-                if (!entity.IsAvailable)
+                if (!entity.IsAvailable || !Kingmaker.UI.Common.UINetUtility.IsControlMainCharacter())
                 {
                     rows.Add(ChoiceSubmenuScreen.Row.Header(() => Loc.T("sectormap.verb_none")));
                     ChoiceSubmenuScreen.OpenRows(name, rows);
@@ -572,7 +418,7 @@ namespace RTAccess.Screens
                 // Create a new route to a non-current, un-routed system. Mirrors the sighted "Create way" button:
                 // enabled only when IsScannedFrom && IsAvailable, else a DISABLED "scan required" row (the game's
                 // own ScanRequired hint). Cost = WarpTravelState.CreateNewPassageCost.
-                if (current != null && !isCurrent && !hasRoute)
+                if (current != null && !isCurrent && passage?.IsExplored != true)
                 {
                     var from = current;
                     var to = entity;
@@ -582,7 +428,7 @@ namespace RTAccess.Screens
                     rows.Add(ChoiceSubmenuScreen.Row.Action(
                         () => CreateLabel(name),
                         () => DoCreateRoute(from, to, name),
-                        () => from.IsScannedFrom && to.IsAvailable));
+                        () => from.IsScannedFrom && to.IsAvailable && NavResource >= CreateCost));
                 }
 
                 if (rows.Count == 0)
@@ -593,12 +439,17 @@ namespace RTAccess.Screens
             catch (Exception e) { Main.Log?.Error("SectorMapScreen.Activate failed: " + e); }
         }
 
+        private static bool CanActOn(SectorMapObjectEntity entity)
+            => Interactive && Ctrl?.CurrentStarSystem != null && entity?.IsAvailable == true && entity.View != null && entity.View.IsVisible
+                && entity.View.IsExploredOrHasQuests && Kingmaker.UI.Common.UINetUtility.IsControlMainCharacter();
+
         // Warp travel — drive the overtip VM's own path (guards the passage-explored check + coop ping), falling
         // back to the controller for the overtip-less case. WarpEvents' started-line is suppressed since we speak
         // the destination on the keypress here.
         private static void DoTravel(SectorMapObject view, OvertipEntitySystemVM overtip, string name)
         {
-            if (!Interactive) { Tts.Speak(Loc.T("sectormap.not_now"), interrupt: true); return; }
+            if (!CanActOn(view.Data) || !Charted(Ctrl.FindPassageBetween(Ctrl.CurrentStarSystem, view.Data)))
+            { Tts.Speak(Loc.T("sectormap.not_now"), interrupt: true); return; }
             try
             {
                 Accessibility.WarpEvents.MarkCommandedTravel();
@@ -612,7 +463,8 @@ namespace RTAccess.Screens
         // Enter the system's area (load it) — the current-system "Visit" verb.
         private static void DoVisit(SectorMapObject view, OvertipEntitySystemVM overtip, string name)
         {
-            if (!Interactive) { Tts.Speak(Loc.T("sectormap.not_now"), interrupt: true); return; }
+            if (!CanActOn(view.Data) || view.Data != Ctrl.CurrentStarSystem)
+            { Tts.Speak(Loc.T("sectormap.not_now"), interrupt: true); return; }
             try
             {
                 if (overtip != null) overtip.VisitSystem();
@@ -657,7 +509,7 @@ namespace RTAccess.Screens
         // "Create deadly route to X, costs N" when scanned + affordable; "…scan required" when unscanned (the
         // row is disabled, so the announcer adds "disabled" — the game's ScanRequired hint; no difficulty
         // named, matching the sighted hover which is suppressed entirely while unscanned); "…not enough" when
-        // scanned but you can't pay (still enabled, mirroring the sighted button that warns on click).
+        // scanned but you can't pay (disabled like the PC button).
         private static string CreateLabel(string name)
         {
             // "Scan required" keys off the CURRENT system's scan flag (matching the sighted button hint), not the target.
@@ -697,14 +549,17 @@ namespace RTAccess.Screens
             }
         }
 
-        private static void DoCreateRoute(SectorMapObjectEntity from, SectorMapObjectEntity to, string name)
+        private void DoCreateRoute(SectorMapObjectEntity from, SectorMapObjectEntity to, string name)
         {
-            if (!Interactive) { Tts.Speak(Loc.T("sectormap.not_now"), interrupt: true); return; }
+            if (!CanActOn(to) || from != Ctrl.CurrentStarSystem || Ctrl.FindPassageBetween(from, to)?.IsExplored == true)
+            { Tts.Speak(Loc.T("sectormap.not_now"), interrupt: true); return; }
             if (!from.IsScannedFrom) { Tts.Speak(Loc.T("sectormap.verb_create_scan", new { name }), interrupt: true); return; }
             if (NavResource < CreateCost) { Tts.Speak(Loc.T("sectormap.no_resource"), interrupt: true); return; }
             try
             {
                 Game.Instance.GameCommandQueue.CreateNewWarpRoute(from, to);
+                _requestedRoute = to.UniqueId;
+                _requestedFrame = Time.frameCount;
                 Tts.Speak(Loc.T("sectormap.verb_create_go", new { name }), interrupt: true);
             }
             catch (Exception e) { Main.Log?.Error("SectorMapScreen.DoCreateRoute failed: " + e); }
@@ -713,7 +568,8 @@ namespace RTAccess.Screens
         private static void DoUpgradeRoute(SectorMapObjectEntity to, SectorMapPassageEntity passage,
             SectorMapPassageEntity.PassageDifficulty target, string name)
         {
-            if (!Interactive) { Tts.Speak(Loc.T("sectormap.not_now"), interrupt: true); return; }
+            if (!CanActOn(to) || !Charted(passage) || Ctrl.FindPassageBetween(Ctrl.CurrentStarSystem, to) != passage)
+            { Tts.Speak(Loc.T("sectormap.not_now"), interrupt: true); return; }
             if (target >= passage.CurrentDifficulty) return; // not actually safer than the current tier
             if (NavResource < UpgradeCostTo(passage, target)) { Tts.Speak(Loc.T("sectormap.no_resource"), interrupt: true); return; }
             try
@@ -756,34 +612,6 @@ namespace RTAccess.Screens
             return Loc.T("sectormap.idle");
         }
 
-        // ---- rumour circles (the map's free-floating world-space markers) ----
-
-        // One line per rumour marker the sighted map is currently drawing: the overtip's IsVisible already
-        // folds in the active-objective check and the Rumors layer mask, so it is the exact render gate.
-        // Titles read the way OvertipRumourPCView builds its hover hint (single marker → its blueprint title;
-        // a group → the joined active objective titles); the bearing is from the ship to the circle's centre.
-        private static List<string> RumourLines()
-        {
-            var result = new List<string>();
-            try
-            {
-                var overtips = SectorMapOvertipsVM.Instance?.RumoursOvertipsCollectionVM?.Overtips;
-                if (overtips == null) return result;
-                foreach (var vm in overtips)
-                {
-                    if (vm == null || vm.IsVisible.Value != true) continue;
-                    string title = RumourTitle(vm);
-                    if (string.IsNullOrWhiteSpace(title)) continue;
-                    string bearing = Bearing(CurrentPos(), vm.GetEntityPosition());
-                    result.Add(string.IsNullOrEmpty(bearing)
-                        ? Loc.T("sectormap.rumour", new { title })
-                        : Loc.T("sectormap.rumour_dir", new { title, bearing }));
-                }
-            }
-            catch (Exception e) { Main.Log?.Log("sector rumour overtips failed: " + e.Message); }
-            return result;
-        }
-
         private static string RumourTitle(OvertipEntityRumourVM vm)
         {
             try
@@ -809,9 +637,10 @@ namespace RTAccess.Screens
         // unfocused the yield hands Escape to the game (its own sector-map Escape / pause menu).
         public override IEnumerable<ElementAction> GetActions()
         {
-            yield return new ElementAction(ActionIds.Back, Message.Raw("Back"), _ =>
+            yield return new ElementAction(ActionIds.Back, Message.Localized("ui", "action.close"), _ =>
             {
                 if (!Navigation.HasFocus) return; // unfocused → the game's Escape
+                _blurred = true;
                 Navigation.Blur();
                 Tts.Speak(Loc.T("sectormap.screen"), interrupt: true);
             });

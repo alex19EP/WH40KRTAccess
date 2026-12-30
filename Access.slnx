@@ -12,5 +12,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Access.Core.Tests/Access.Core.Tests.csproj" />
+    <Project Path="tests/RTAccess.Tests/RTAccess.Tests.csproj" />
   </Folder>
 </Solution>

@@ -27,8 +27,10 @@ internal static class AimPointerDriver
         try
         {
             if (!Targeting.Aiming || __instance == null) return;
-            __instance.WorldPosition = MapCursor.Position;
-            var unit = CursorTarget.Inside()?.TargetUnit;
+            var selection = Targeting.SelectionChosen ? Scanner.ResolveSelected() : null;
+            if (selection != null && (!selection.IsVisible || !selection.CurrentlySeen)) return;
+            __instance.WorldPosition = selection?.Position ?? MapCursor.Position;
+            var unit = selection != null ? selection.TargetEntity : CursorTarget.Inside()?.TargetEntity;
             __instance.PointerOn = unit != null && unit.View != null ? unit.View.gameObject : null;
         }
         catch (Exception e) { Main.Log?.Log("aim pointer drive failed: " + e.Message); }

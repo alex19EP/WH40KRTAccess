@@ -1,5 +1,22 @@
 # Warp / Sector-Map accessibility
 
+## December 2026 redesign
+
+See the [current controls](../README.md#sector-map-only). The five-zone map replaces
+the original frozen systems list. This page records earlier live tests and the original
+implementation. The redesigned controls still need in-game verification.
+
+The PC map distinguishes visible systems from the visited-only directory. Direct travel
+uses an explored passage from the ship. A remote system's neighbours can be inspected
+without moving. Route planning uses visible links and available systems, with explicit
+confirmation of each jump through the system action menu.
+
+`SectorMapController.ScanObject` reports existing contacts too. Compare visibility and
+explored passages before and after the pulse. `EndScan` awards Navigator's Resource
+after the completion event, so the updated balance is read on the next tick.
+
+## Original implementation
+
 **Status: LIVE-TESTED 2026-07-14 (warp now unlocked) — core verified, one item pending a redeploy.** The screen
 comes up, the systems list / status / actions read correctly, the verb picker opens, and Space now reads a
 dossier. Testing surfaced a critical travel-blocking bug and several parity corrections — all fixed (see
@@ -61,7 +78,7 @@ Warp travel = **`GameModeType.GlobalMap`**, a full game area (`BlueprintSectorMa
 
 ### Premise corrections (verified in the decompile)
 - **No provisions.** The only warp currency is Navigator's Resource, and **travel does not consume it** —
-  scanning and route-building do. Travel's cost is time + encounter risk.
+  route construction and upgrades spend it. Scanning awards it. Travel's cost is time + encounter risk.
 - **No momentum / no warp-weather gauge** during transit. "Momentum" is a combat mechanic; `BlueprintWarpWeatherRoot`
   is the combat/Veil system. In-transit danger = passage difficulty + the encounter roll only.
 - **`SectorMapPassageEntity.DurationInDays` is measured in SEGMENTS, not days** — `SectorMapTravelController`

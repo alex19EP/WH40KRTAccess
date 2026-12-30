@@ -1,5 +1,6 @@
 using UnityEngine;
 using RTAccess.UI;
+using Sector = RTAccess.Screens.SectorMapScreen;
 using LevelUp = RTAccess.Screens.LevelUpScreen;
 using Ax = RTAccess.Accessibility;
 using Ex = RTAccess.Exploration;
@@ -371,6 +372,10 @@ namespace RTAccess.Input
                 Ax.PartyHotkeys.Hold).AddBinding(KeyCode.H).Grouped("party");
             InputManager.Register("party.stop", "Party: stop", InputCategory.Exploration,
                 Ax.PartyHotkeys.Stop).AddBinding(KeyCode.G).Grouped("party");
+            InputManager.Register("combat.class_status", "Read class effects, familiar and tactical areas", InputCategory.Exploration,
+                RTAccess.Combat.ClassRead.Status).AddBinding(KeyCode.R, ctrl: true).Grouped("party");
+            InputManager.Register("combat.rotate", "Rotate tactical area", InputCategory.Exploration,
+                Ex.TacticalAreas.Rotate).AddBinding(KeyCode.R, alt: true).Grouped("party");
             InputManager.Register("combat.status", "Read status (AP / MP / turn)", InputCategory.Exploration,
                 Ax.PartyHotkeys.CombatStatus).AddBinding(KeyCode.R).Grouped("party");
             // Member selection — the keyboard L2-selector. Registered (not raw-polled) so the keyboard-arbitration
@@ -439,25 +444,21 @@ namespace RTAccess.Input
             InputManager.Register("scan.sub_next", "Scanner: next sub-category", InputCategory.Exploration,
                 Ex.Scanner.SubNext).AddBinding(KeyCode.PageDown, shift: true).Grouped("scanner");
 
-            // ---- WorldMap: the sector-map LINK WALK (declared ONLY by SectorMapScreen, so these letters are free
-            // there — the game's bare-letter openers are relocated to Ctrl+letter, and the Exploration scanner's
-            // M / Slash aren't live on the sector map). Walk the warp-route graph off the current selection:
-            // m / Shift+m step the anchor's explored links, / re-anchors on the selected system, c returns to your
-            // current system. See RTAccess.Screens.SectorMapWalk. ----
+            // Sector-only shortcuts. Never move a modal's focus or act through a covering screen.
             InputManager.Register("sectormap.walk_next", "Sector map: next warp link", InputCategory.WorldMap,
-                Screens.SectorMapWalk.Next).AddBinding(KeyCode.M).Grouped("sectormap");
+                () => Sector.Active?.Step(1)).AddBinding(KeyCode.M).Grouped("sectormap");
             InputManager.Register("sectormap.walk_prev", "Sector map: previous warp link", InputCategory.WorldMap,
-                Screens.SectorMapWalk.Prev).AddBinding(KeyCode.M, shift: true).Grouped("sectormap");
+                () => Sector.Active?.Step(-1)).AddBinding(KeyCode.M, shift: true).Grouped("sectormap");
             InputManager.Register("sectormap.walk_anchor", "Sector map: explore links from selection", InputCategory.WorldMap,
-                Screens.SectorMapWalk.AnchorHere).AddBinding(KeyCode.Slash).Grouped("sectormap");
+                () => Sector.Active?.AnchorHere()).AddBinding(KeyCode.Slash).Grouped("sectormap");
             InputManager.Register("sectormap.walk_home", "Sector map: back to current system", InputCategory.WorldMap,
-                Screens.SectorMapWalk.Home).AddBinding(KeyCode.C).Grouped("sectormap");
-            // Backslash — the sector-map reading of the exploration key that means "go to the selection": plot the
-            // route to the selected system and put the cursor on the first hop, WITHOUT jumping (warp is
-            // irreversible, so the key points at the next leg instead of taking it). Same chord as the surface's
-            // scan.approach, which is Exploration-category and therefore dead here — one key, one idea, per map.
-            InputManager.Register("sectormap.plot_route", "Sector map: plot route to selection", InputCategory.WorldMap,
-                Screens.SectorMapWalk.RouteToSelection).AddBinding(KeyCode.Backslash).Grouped("sectormap");
+                () => Sector.Active?.Home()).AddBinding(KeyCode.C).Grouped("sectormap");
+            InputManager.Register("sectormap.plot_route", "Sector map: preview route", InputCategory.WorldMap,
+                () => Sector.Active?.Plot()).AddBinding(KeyCode.Backslash).Grouped("sectormap");
+            InputManager.Register("sectormap.search", "Sector map: search systems", InputCategory.WorldMap,
+                () => Sector.Active?.Search()).AddBinding(KeyCode.F, ctrl: true).Grouped("sectormap");
+            InputManager.Register("sectormap.scan", "Sector map: scan for routes", InputCategory.WorldMap,
+                () => Sector.Active?.Scan()).AddBinding(KeyCode.S).Grouped("sectormap");
 
             // ---- LocalMap: the map window's free cursor + review cycles (declared ONLY by LocalMapScreen, so
             // these keys are live only while the map is open and are fully isolated from the in-area ones).

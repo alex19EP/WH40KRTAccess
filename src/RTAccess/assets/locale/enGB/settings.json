@@ -1,4 +1,7 @@
 {
+  "bind.combat.class_status": "Read class effects, familiar and tactical areas",
+  "bind.combat.rotate": "Rotate tactical area",
+  "speech.combat_repeats": "Limit repeated combat barks to once every 30 seconds",
   "bind.coop.ping": "Send co-op ping",
   "bind.coop.review": "Review latest map ping",
   "bind.localmap.ping": "Send co-op ping",
@@ -174,6 +177,9 @@
   "bind.localmap.review_exits": "Local map: cycle exits",
   "bind.localmap.review_exits_back": "Local map: cycle exits (reverse)",
 
+  "bind.sectormap.search": "Sector map: search system names",
+  "bind.sectormap.scan": "Sector map: scan for routes",
+  "bind.sectormap.plot_route": "Sector map: preview route",
   "bind.sectormap.walk_next": "Sector map: next warp link",
   "bind.sectormap.walk_prev": "Sector map: previous warp link",
   "bind.sectormap.walk_anchor": "Sector map: explore links from selection",

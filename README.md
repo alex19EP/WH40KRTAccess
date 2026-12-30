@@ -202,6 +202,9 @@ puts there — collecting everything in a loot window, or starting the battle du
 | Shift+A / Shift+D | Select the previous / next party member |
 | H / G | Hold position / stop |
 | R | Status readout (whose turn, actions and movement left) |
+| Ctrl+R | Review the acting party member's visible effects, last logged use, familiar, marked prey and tactical areas |
+| Alt+R | Rotate Backline or Rear while the game offers rotation |
+| J / Shift+J | With a point ability or Charge armed, browse valid aim cells near visible combatants |
 | K | RT gauges — momentum, veil, profit factor, timers, objectives |
 | Z | This turn's movement options (how far on foot; the facing fan for a voidship) |
 | Semicolon | Cover / vantage from the cursor tile |
@@ -218,6 +221,16 @@ puts there — collecting everything in a loot window, or starting the battle du
 
 | Key | Action |
 | --- | --- |
+| Tab / Shift+Tab | Cycle Connected systems, All visible systems, Route planner, Rumours, Status and actions |
+| Up / Down | Browse the current zone |
+| Right / Left in Connected systems | Explore from the selected system / retrace your exploration history |
+| Left / Right on the first row of All visible systems | Change category |
+| Ctrl+F | Search visible system names. Enter applies, empty Enter clears, Escape cancels |
+| Backslash | Preview a route to the selected system |
+| Left / Right on the first row of Route planner | Switch between Shortest and Safest |
+| Space on a system | Read the shortest charted jump count, links and system dossier |
+| S | Scan for routes from the ship |
+| Enter | Open system actions, expand a rumour or review the last scan |
 | M / Shift+M | Step through the warp links leading off the anchor system |
 | / | Re-anchor the walk on the selected system |
 | C | Back to the system you're currently in |
@@ -284,12 +297,34 @@ You can also cycle quickly through nearby things: **.** enemies, **,** party, **
 **M** interactable objects, **V** the current room's exits, **J** cover positions (hold **Shift** on
 any of these to go backwards).
 
-While an **area ability is armed**, **.** changes gear: instead of walking the enemies one by one it
-cycles *blast positions*, best first — "Cultist 3, catches 5 enemies, 7 tiles south-west, 1 of 4" —
-and plants the cursor on each, so **Enter** fires the template there and **Delete** re-reads the cell
-with the full pattern readout. Friendly fire is called out whenever the template would catch your own.
-Every position is still an enemy's own cell, so this is also how you pick one particular enemy out of
-a crowd; the ordering is just by what the blast actually catches rather than by distance.
+For a **ground ability**, the last target you choose with the scanner or tile cursor is the
+one **O** describes and **I** or **Enter** confirms. Before you make a choice for the current
+step, **I** uses the scanner selection and **Enter** uses the cursor. **Backspace** cancels.
+For a multi-step command, listen for the next targeting prompt after each choice.
+
+With an attack template armed, **.** cycles placements centred on visible enemies.
+**Delete** reads the cursor tile and **O** gives the detailed preview. With a point ability
+or Charge armed, **J** and **Shift+J** browse legal targets on or around visible combatants.
+Use the arrows for other cells. These are aim points. The game decides the final movement.
+
+### Archetype cues in ground combat
+
+- **Grand Strategist** — Choose Frontline, Backline or Rear. Use **J** or the arrows to
+  preview coverage, **Alt+R** to rotate where available, and **Enter** to place the area.
+  Occupant names describe who stands inside. The ability tooltip explains the effects.
+- **Assassin** — Enemy review announces visible openings by compass direction. “Same side”
+  describes the acting character's position relative to a marker. When browsing firing
+  positions with **J**, the same cue describes the proposed position.
+- **Class effects and familiars** — **Ctrl+R** reads the acting party member's visible
+  buff icons and the last item or ability use in the combat log. It also reads their
+  visible familiar's wounds, relative position and effects when available. **O** on a
+  reviewed unit gives its visible effects. Use **Alt+T** on a buff in the review buffer
+  to read its tooltip.
+- **Ctrl+PageUp / Ctrl+PageDown** include tactical areas, marked prey and enemies with
+  visible damage-over-time effects. Use **PageUp / PageDown** to browse the entries.
+
+Under **Speech**, the optional repeated combat bark setting suppresses repeats of the
+same line for 30 seconds. It starts off. Combat log review remains available with **L**.
 
 **J** is the positioning key. On your turn in combat — and during the pre-battle deployment phase —
 it cycles the tiles near the cursor that give you cover, nearest first, naming which sides they cover
@@ -386,11 +421,27 @@ battle.
 
 ### Space, the sector map, and voidship combat
 
-Warp travel and the void layer are covered too. The **sector map** is navigated as a graph rather
-than a picture: **M / Shift+M** walk the warp links leading off the anchor system, **/** re-anchors
-the walk on whatever you've selected, and **C** returns you to where you actually are. Routes can be
-created and upgraded from the same screen. Star-system maps, planetary exploration, anomalies,
-expeditions, and colony management each have their own accessible window.
+The **sector map** opens on your ship. Down lists its direct connections nearest first.
+Right explores the selected system's neighbours. Left retraces your steps. Bearings and
+difficulties here describe the links from the system you're exploring. **C** returns to
+the ship. Browsing never moves it. Enter always offers actions from the ship's real position.
+
+In **All visible systems**, use Home to reach the category selector. Filter by quests,
+colonies, rumours, unvisited systems, new discoveries or systems with no known links.
+**Ctrl+F** starts a fresh name search across all categories. Down reads the matches.
+“No direct route” can still mean a longer journey is possible. Press **Space** to hear
+the shortest charted jump count, or **backslash** to plan a journey.
+
+In **Route planner**, Shortest minimizes jumps. Safest minimizes deadly legs first,
+then dangerous legs, then unsafe legs, then jumps. Down reviews each leg. Enter on
+the first leg opens its actions. Choose Travel to make one jump. Later legs are for
+review only. After arrival the plan updates from the new location. Select Clear
+destination to stop planning. Planning never spends Navigator's Resource.
+
+In **Rumours**, Enter expands a marker and Down lists visible systems whose dossiers
+place them in its range. In **Status and actions**, expand the last scan to review
+new systems and newly charted routes, including routes to systems you already knew.
+The game's separate Known star systems panel lists visited systems and their resources.
 
 **Voidship battles** work like ground combat with a ship's physics on top: movement carries inertia,
 so **Z** reads the fan of end positions grouped by the facing you'd arrive at, and the cursor tells

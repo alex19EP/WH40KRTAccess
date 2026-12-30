@@ -7,6 +7,7 @@ using Kingmaker.PubSubSystem;
 using Kingmaker.PubSubSystem.Core;
 using RTAccess.Localization;
 using RTAccess.Speech;
+using RTAccess.Screens;
 
 namespace RTAccess.Accessibility;
 
@@ -14,18 +15,14 @@ namespace RTAccess.Accessibility;
 /// Long-lived EventBus subscriber voicing SECTOR-MAP / warp-travel state (<see cref="GameModeType.GlobalMap"/>):
 /// entering / leaving warp, scan lifecycle + reveals, and warp-route charting. The
 /// <see cref="RTAccess.Accessibility.SpaceEvents"/> sibling for the galaxy layer. Subscribed once at mod load,
-/// unsubscribed at unload (see <see cref="Main"/>); the tiny <see cref="Tick"/> only resets edge state off-map.
-/// Plan: docs/plans/warp-sector-map-accessibility.md.
+/// unsubscribed at unload (see <see cref="Main"/>); <see cref="Tick"/> reads the post-scan balance and clears stale travel state.
+/// Plan: docs/warp-sector-map-accessibility.md.
 ///
 /// All lines are passive/event speech → QUEUED (interrupt: false), per [[rt-interrupt-speech-rule]]. The one
 /// exception is handled by omission: when travel was commanded from our own screen (which already spoke
 /// "Travel to X" on the keypress), <see cref="MarkCommandedTravel"/> suppresses the redundant started-line.
 /// Navigator-Resource spend/gain is deliberately NOT voiced here — the game logs it and LogTap already speaks
-/// the log (its NavigatorResource channel), so voicing it here would double.
-///
-/// Status: BUILT FROM THE DECOMPILE, UNTESTED IN-HARNESS (warp travel is quest-gated). The mid-jump scripted-
-/// event cue in particular (<see cref="HandleStartEventInTheMiddleOfJump"/>) may be redundant with LogTap /
-/// dialogue narration — verify and prune in-harness. See the plan's test checklist.
+/// the log (its NavigatorResource channel). After scanning we announce the new total.
 /// </summary>
 internal sealed class WarpEvents :
     ISectorMapWarpTravelHandler,
@@ -40,9 +37,18 @@ internal sealed class WarpEvents :
     // Set true by our own screen right before it commands a jump it already announced; consumed by the next
     // HandleWarpTravelStarted (robust to the several-second start animation, unlike a timestamp window).
     private static bool _suppressNextStart;
+    private bool _scanBalancePending;
 
-    // Newly-revealed contacts between HandleScanStarted and HandleScanStopped.
-    private int _scanRevealed;
+    // The automatic arrival dossier or a dialogue can cover the map during these events.
+    private static SectorMapScreen Map
+    {
+        get
+        {
+            foreach (var screen in ScreenManager.Stack)
+                if (screen is SectorMapScreen map) return map;
+            return null;
+        }
+    }
 
     /// <summary>Called by the screen right before it issues a travel command it has already spoken.</summary>
     internal static void MarkCommandedTravel() => _suppressNextStart = true;
@@ -84,6 +90,7 @@ internal sealed class WarpEvents :
             {
                 name = string.IsNullOrWhiteSpace(name) ? "?" : name,
             }), interrupt: false);
+            Map?.Arrived();
         }
         catch (Exception e) { Main.Log?.Log("warp stopped announce failed: " + e.Message); }
     }
@@ -104,23 +111,24 @@ internal sealed class WarpEvents :
 
     public void HandleScanStarted(float range, float duration)
     {
-        _scanRevealed = 0;
+        try { Map?.BeginScan(); }
+        catch (Exception e) { Main.Log?.Log("scan baseline failed: " + e.Message); }
         Speaker.Speak(Loc.T("sectormap.evt_scanning"), interrupt: false);
     }
 
     public void HandleSectorMapObjectScanned(SectorMapPassageView passageToStarSystem)
     {
-        _scanRevealed++;
+        // This fires for known objects too. Compare the visible map at completion.
     }
 
     public void HandleScanStopped()
     {
-        int n = _scanRevealed;
-        _scanRevealed = 0;
-        Speaker.Speak(n > 0
-                ? Loc.T("sectormap.evt_scan_done_n", new { n })
-                : Loc.T("sectormap.evt_scan_done"),
-            interrupt: false);
+        string summary = null;
+        try { summary = Map?.FinishScan(); }
+        catch (Exception e) { Main.Log?.Log("scan result failed: " + e.Message); }
+        // EndScan awards the resource just AFTER this event. Read the updated total next tick.
+        _scanBalancePending = true;
+        Speaker.Speak(Loc.T("sectormap.evt_scan_done") + (summary == null ? "" : " " + summary), interrupt: false);
     }
 
     // ---- warp routes (Navigator-Resource spends) ----
@@ -145,14 +153,16 @@ internal sealed class WarpEvents :
     // Fires once per jump right after Started (a per-jump repeated etude hook). Started already announced; no-op.
     public void HandleStartJumpEvent() { }
 
-    // ---- tick (edge-state housekeeping only; the reader is otherwise event-driven) ----
-
-    /// <summary>Called every frame from Main.OnUpdate. Clears transient edge state when we leave the sector map
-    /// so a stale scan flag can't leak into the next visit.</summary>
     internal void Tick()
     {
-        if (OnSectorMap) return;
-        _scanRevealed = 0;
+        if (_scanBalancePending)
+        {
+            _scanBalancePending = false;
+            if (Map != null && Game.Instance?.Player?.WarpTravelState != null)
+                Speaker.Speak(Loc.T("sectormap.navigator_resource",
+                    new { n = Game.Instance.Player.WarpTravelState.NavigatorResource }), interrupt: false);
+        }
+        if (_suppressNextStart && Map == null) _suppressNextStart = false;
     }
 
     private static string SectorMapScreenDifficulty(SectorMapPassageEntity passage)

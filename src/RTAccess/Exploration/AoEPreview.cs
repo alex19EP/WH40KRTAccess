@@ -37,7 +37,7 @@ internal static class AoEPreview
         try
         {
             var prov = ability?.GetPatternSettings();
-            return prov == null ? null : Shape(ability, prov.Pattern);
+            return prov == null && !MovementAim.IsPointMove(ability) ? null : Shape(ability, prov?.Pattern);
         }
         catch (Exception e) { Main.Log?.Error("AoEPreview.ShapeLine failed: " + e); return null; }
     }
@@ -52,14 +52,16 @@ internal static class AoEPreview
             var ability = Armed;
             if (ability == null || cursorNode == null) return null;
             var prov = ability.GetPatternSettings();
-            if (prov == null) return null;                          // single-target — no AoE tail
+            if (prov == null && !MovementAim.IsPointMove(ability)) return null;
             var caster = ability.Caster as BaseUnitEntity;
             if (caster == null) return null;
 
-            var pat = prov.Pattern;
+            var pat = prov?.Pattern;
             var sb = new System.Text.StringBuilder();
             sb.Append(Shape(ability, pat));
-            if (pat == null) return sb.ToString();                  // whole-area / null-pattern: no per-cell math
+            var neighbours = MovementAim.Neighbours(cursorNode, ability);
+            if (neighbours != null) sb.Append(". ").Append(neighbours);
+            if (pat == null && !MovementAim.IsPointMove(ability)) return sb.ToString();
 
             // Caster anchor = the SAME point the commit resolves (§6), NOT Caster.Position.
             var vpc = Game.Instance?.VirtualPositionController;
@@ -70,10 +72,16 @@ internal static class AoEPreview
             // Range + offset — the explicit-cell overload the reticle / HitPredictor use. Its bool is false for MANY
             // reasons (blocked LOS, firing arc, area overlap, group restriction, as well as range), so keep the
             // UnavailabilityReasonType for RangeWord to phrase correctly instead of mislabelling everything "out of range".
-            var tw = new TargetWrapper(cursorPos);
+            var tw = Game.Instance.IsSpaceCombat ? new TargetWrapper(cursorPos)
+                : Targeting.ResolveAim(cursorPos, CursorTarget.Inside()?.TargetEntity);
+            if (tw == null) return Loc.T("predict.cant_target");
+            if (!Game.Instance.IsSpaceCombat && tw.Entity is BaseUnitEntity u && !u.IsVisibleForPlayer)
+                return sb.ToString();
             bool ok = ability.CanTargetFromNode(casterNode, null, tw, out int cells, out var _, out var reason);
 
             // The affected node set the commit would produce (pure; internally range-clamps just like the commit does).
+            if (pat == null)
+                return sb + ". " + RangeWord(ability, ok, reason, casterPos, tw);
             var pattern = ability.GetPattern(tw, casterPos);
 
             // Facing, for directional patterns only (a blast is radial — no facing).
@@ -100,7 +108,7 @@ internal static class AoEPreview
                 tiles++;
                 if (cell.MainCell || (impactNode != null && node.CoordinatesInGrid == impactNode.CoordinatesInGrid)) main++;
             }
-            if (tiles == 0) { sb.Append(". ").Append(Loc.T("aim.no_targets")); return sb.ToString(); }
+            if (tiles == 0) return sb.ToString();
             if (main > 1)
                 sb.Append(". ").Append(Loc.T("aim.impact_split", new { main, splash = tiles - main }));
             else
@@ -119,7 +127,9 @@ internal static class AoEPreview
     /// A null pattern (all-area effect / non-pattern provider) reads as the whole-area line.</summary>
     private static string Shape(AbilityData ability, AoEPattern pat)
     {
-        if (pat == null) return Loc.T("aim.whole_area");
+        if (TacticalAreas.IsZone(ability)) return TacticalAreas.Label(ability);
+        if (MovementAim.IsPointMove(ability)) return Loc.T("aim.destination");
+        if (pat == null) return ability.IsBurstAttack ? Loc.T("aim.burst_shape") : null;
         if (pat.Type == PatternType.Custom) return Loc.T("aim.shape_special");
         if (ability.IsScatter) return Loc.T("aim.shape_scatter", new { radius = pat.Radius });
         switch (pat.Type)
@@ -137,12 +147,11 @@ internal static class AoEPreview
     /// must NOT read as "out of range" (that would mislabel an in-range LOS block and contradict the real refusal the
     /// player hears if they fire). Only genuine range failures get the range word; any other refusal speaks the game's
     /// OWN already-localized reason string (rich text stripped) — the same one the commit would raise.</summary>
-    private static string RangeWord(AbilityData ability, bool ok, AbilityData.UnavailabilityReasonType? reason, Vector3 casterPos, TargetWrapper target)
+    internal static string RangeWord(AbilityData ability, bool ok, AbilityData.UnavailabilityReasonType? reason, Vector3 casterPos, TargetWrapper target)
     {
         if (ok) return Loc.T("aim.in_range");
         var r = reason ?? AbilityData.UnavailabilityReasonType.None;
-        if (r == AbilityData.UnavailabilityReasonType.None
-            || r == AbilityData.UnavailabilityReasonType.TargetTooFar
+        if (r == AbilityData.UnavailabilityReasonType.TargetTooFar
             || r == AbilityData.UnavailabilityReasonType.TargetTooClose)
             return Loc.T("aim.out_of_range");
         try
@@ -151,7 +160,7 @@ internal static class AoEPreview
             if (!string.IsNullOrWhiteSpace(s)) return s;
         }
         catch (Exception e) { Main.Log?.Log("AoEPreview reason string failed: " + e.Message); }
-        return Loc.T("aim.out_of_range");
+        return Loc.T("predict.cant_target");
     }
 
     private static bool IsDirectional(AoEPattern pat, AbilityData ability)

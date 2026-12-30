@@ -38,10 +38,8 @@ namespace RTAccess.Input
         //    combat-critical yet was suppressed on bare X (the mod's "where am I" claims X). Moving it to Ctrl+X
         //    makes weapon-set swap reachable again (the mod doesn't claim Ctrl+X). NOTE: the swap itself is still
         //    silent (the game gives no audio) — a follow-up could wrap it with an announce.
-        // The other bare-key collisions are left alone on purpose: ShowHideCombatLog (P), CameraRotateToPointNorth
-        // (X) and FlipZoneStrategist (R) are visual/redundant for a blind player, so the mod's party-read (P) /
-        // where-am-I (X) / status (R) keep those keys. Everything else (movement, save/load, end-turn, tabs,
-        // character switch) keeps its native binding.
+        // P and X remain mod reads. R stays status. Alt+R dispatches the game's
+        // FlipZoneStrategist action only when the pointer offers rotation.
         private static readonly (Func<ControlsKeybindingsSettings, SettingsEntityKeyBindingPair> pick, KeyCode key, string label)[] Vacated =
         {
             (k => k.General.OpenCharacterScreen,   KeyCode.C, "OpenCharacterScreen"),

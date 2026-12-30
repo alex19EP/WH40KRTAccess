@@ -51,6 +51,11 @@ public static class LogTap
     // identical damage lines a frame apart, which must all read).
     private static int _lastFrame = -1;
     private static string _lastLine;
+    // Keep only the actual localized use line. It may be a buff, item or
+    // attack. It cannot establish Versatility or the next attack's bonuses.
+    private static readonly Dictionary<string, string> _lastUse = new Dictionary<string, string>();
+    internal static string LastUse(string id) => _lastUse.TryGetValue(id, out var line) ? line : null;
+    internal static void ClearUses() => _lastUse.Clear();
 
     private static void Postfix(LogThreadBase __instance, CombatLogMessage newMessage)
     {
@@ -75,6 +80,10 @@ public static class LogTap
             _lastFrame = frame;
 
             CombatEvents.Instance.EnqueueLogLine(clean);
+            if (__instance is Kingmaker.UI.Models.Log.CombatLog_ThreadSystem.LogThreads.Base.BaseUseAbilityLogThread
+                && newMessage.Unit is Kingmaker.EntitySystem.Entities.BaseUnitEntity actor &&
+                actor.IsPlayerFaction && actor.IsInCombat)
+                _lastUse[actor.UniqueId] = clean;
         }
         catch (Exception e) { Main.Log?.Log("log tap read failed: " + e.Message); }
     }

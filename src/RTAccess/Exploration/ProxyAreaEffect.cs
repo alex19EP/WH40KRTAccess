@@ -40,7 +40,9 @@ internal sealed class ProxyAreaEffect : ScanItem
 
     // "hazard" / "buff zone" — dropped when the name already IS that generic word (a nameless placed hazard), so it
     // never reads "hazard, hazard".
-    public override string Detail => string.IsNullOrEmpty(SpellName) ? null : TypeWord;
+    public override string Detail => _node == ScanTaxonomy.Tactics && IsVisible && _ae.View?.Shape != null
+        ? TypeWord + ". " + TacticalAreas.Occupants(_ae.CoveredNodes)
+        : string.IsNullOrEmpty(SpellName) ? null : TypeWord;
 
     // The zone's real footprint radius, from the live runtime shape. Cylinder → its radius (metres); any other
     // shape (wall box, pattern, all-area) → half its wider bound as a ballpark for the circle-based systems (the
@@ -96,14 +98,14 @@ internal sealed class ProxyAreaEffect : ScanItem
         return true;
     }
 
-    private string TypeWord => Loc.T(_node == ScanTaxonomy.BuffZones ? "areaeffect.buffzone" : "areaeffect.hazard");
+    private string TypeWord => Loc.T(_node == ScanTaxonomy.Tactics ? "zone.tactical" : _node == ScanTaxonomy.BuffZones ? "areaeffect.buffzone" : "areaeffect.hazard");
 
     // A zone that can catch enemies (a damage/debuff field, TargetType Enemy or Any) is a HAZARD — the safe default
     // for a blind player, who wants to route around anything dangerous; an ally-EXCLUSIVE zone (TargetType Ally) is
     // a buff zone. RT's BlueprintBuff has no harmful flag, so the target set is the reliable signal (and is what
     // WrathAccess itself fell back to). Classified once — the blueprint is fixed for the effect's life.
     private static string Classify(AreaEffectEntity ae)
-        => IsHazard(ae) ? ScanTaxonomy.Hazards : ScanTaxonomy.BuffZones;
+        => ae.Blueprint?.IsStrategistAbility == true ? ScanTaxonomy.Tactics : IsHazard(ae) ? ScanTaxonomy.Hazards : ScanTaxonomy.BuffZones;
 
     /// <summary>Does the zone's PAINTED pattern cover this cell? — the per-cell containment for tile readouts.
     /// Tests <c>CoveredNodes</c>, the quantized grid pattern that is both what the HUD paints for the sighted
@@ -121,6 +123,6 @@ internal sealed class ProxyAreaEffect : ScanItem
     {
         var bp = ae.Blueprint;
         if (bp == null) return true;
-        return bp.CanTargetEnemies || !bp.CanTargetAllies;
+        return !bp.IsStrategistAbility && (bp.CanTargetEnemies || !bp.CanTargetAllies);
     }
 }

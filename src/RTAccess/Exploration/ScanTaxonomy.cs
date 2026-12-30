@@ -39,6 +39,7 @@ internal static class ScanTaxonomy
     // Live area effects (Game.Instance.State.AreaEffects), surfaced by ProxyAreaEffect: a HAZARD is any zone that
     // can catch enemies (a damage/debuff field — route around it); a BUFF ZONE is an ally-exclusive aura.
     public const string Hazards = "hazards";
+    public const string Tactics = "zones.tactics";
     public const string BuffZones = "zones.buff";
     // Frontier blobs — openings where walkable never-seen ground borders explored ground (FrontierModel),
     // surfaced by ProxyFrontier in the "Unexplored space" category.

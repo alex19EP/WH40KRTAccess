@@ -1,20 +1,15 @@
 using Kingmaker;                       // Game
 using Kingmaker.EntitySystem.Entities; // BaseUnitEntity
 using Kingmaker.UnitLogic.Abilities;   // AbilityData (the armed-ability identity the tick tracks)
+using Kingmaker.UnitLogic.Abilities.Blueprints;
+using RTAccess.Combat;
 using RTAccess.Speech;                 // Speaker
 
 namespace RTAccess.Exploration;
 
 /// <summary>
-/// Coordinator for accessible ability targeting — the bridge between the game's armed-but-unclickable pointer mode
-/// and our keyboard cursor/scanner. While an ability is <see cref="Aiming"/>, the exploration act keys are
-/// repurposed to commit/cancel through <see cref="AbilityTargeting"/>: <b>Enter</b> commits at the world cursor
-/// (the unit under it, else the point), <b>I</b> commits on the scanner's review selection, <b>Backspace</b>
-/// cancels. Those keys' normal jobs (interact / move-to) resume the instant aiming ends. The action bar does the
-/// arming (<c>ActionBarNodes.Slot</c> → <c>OnMainClick</c> → <c>SetAbility</c>); this does the commit.
-///
-/// To add another aim-then-commit kind later (e.g. deployment placement), give it the same Active/CommitAt/Cancel
-/// shape and fan <see cref="Aiming"/> / the commit calls across both — the input guards stay put.
+/// Routes both confirmation keys to the last explicit ground aim choice.
+/// Without a choice for this step, Enter uses the tile and I the scanner.
 /// </summary>
 internal static class Targeting
 {
@@ -24,57 +19,97 @@ internal static class Targeting
     /// instead of doing their normal job while this holds.</summary>
     public static bool Aiming => Ability.Active;
 
-    /// <summary>Enter: commit at the world cursor — the targetable entity (unit or destructible) whose footprint
-    /// it is inside, else the cursor point.</summary>
-    public static void CommitAtCursor()
+    // A ground aim follows the most recent explicit target change. Keep pre-aim
+    // shortcuts and ship controls intact until a choice is made for this step.
+    private static readonly AimChoice Choice = new AimChoice();
+    private static AbilityData Step => Game.Instance?.SelectedAbilityHandler?.Ability;
+    public static bool CursorChosen => Choice.UsesTile(Step, false);
+    public static bool SelectionChosen => !Choice.UsesTile(Step, true);
+    public static void Choose(bool cursor)
     {
-        if (!Aiming) return;
-        if (!MapCursor.Has) { Speaker.Speak(Loc.T("aim.move_cursor_first"), interrupt: true); return; }
-        var target = CursorTarget.Inside();
-        Ability.CommitAt(target?.TargetEntity, MapCursor.Position);
+        var step = Step;
+        if (step != null && !Game.Instance.IsSpaceCombat) Choice.Select(step, cursor);
     }
 
-    /// <summary>I: commit on the scanner's current review selection — its targetable entity (unit or attackable
-    /// destructible scenery) if it is one, else its point.</summary>
-    public static void CommitOnSelection(ScanItem item)
+    public static void ResetChoice() => Choice.Clear();
+
+    public static void CommitAtCursor() => Commit(!SelectionChosen);
+    public static void CommitOnSelection() => Commit(CursorChosen);
+
+    private static void Commit(bool cursor)
     {
         if (!Aiming) return;
-        if (item == null) { Speaker.Speak(Loc.T("aim.no_selection"), interrupt: true); return; }
-        Ability.CommitAt(item.TargetEntity, item.Position);
+        if (cursor && !MapCursor.Has)
+        {
+            Speaker.Speak(Loc.T("aim.move_cursor_first"), interrupt: true);
+            return;
+        }
+        var target = cursor ? CursorTarget.Inside() : Scanner.ResolveSelected();
+        if (!cursor && (target == null || !target.IsVisible || !target.CurrentlySeen))
+        {
+            Speaker.Speak(Loc.T("aim.no_selection"), interrupt: true);
+            return;
+        }
+        Ability.CommitAt(target?.TargetEntity, cursor ? MapCursor.Position : target.Position);
+    }
+
+    public static string CursorDetail()
+    {
+        if (!MapCursor.Has) return Loc.T("aim.move_cursor_first");
+        var parts = new List<string> { Game.Instance.SelectedAbilityHandler.Ability.Name };
+        var unit = CursorTarget.Inside()?.TargetUnit;
+        if (unit != null)
+        {
+            var effects = ClassRead.Effects(unit, full: true);
+            if (!string.IsNullOrEmpty(effects)) parts.Add(Accessibility.UnitNames.Of(unit) + ", " + effects);
+        }
+        var shape = AoEPreview.CursorTail(MapCursor.Node);
+        if (!string.IsNullOrEmpty(shape)) parts.Add(shape);
+        var targets = AimRead.CursorReadout(true);
+        if (!string.IsNullOrEmpty(targets)) parts.Add(targets);
+        return string.Join(". ", parts);
     }
 
     /// <summary>Backspace: cancel the active aim.</summary>
     public static void Cancel()
     {
+        ResetChoice();
         if (Aiming) Ability.Cancel();
     }
 
     // ---- hit prediction (B4) woven into the scanner's target cycle (B3) ----
 
-    /// <summary>While aiming an attack, the one-line hit prediction for firing the armed ability at a scanned unit —
-    /// appended by the scanner to its readout so cycling enemies (period) doubles as picking a target and hearing
-    /// the odds, and re-announcing (O) gives the full breakdown. Returns null when not aiming, the item isn't a
-    /// unit, or the armed ability isn't an attack (prediction is a to-hit number — meaningless for a self-buff/heal).
-    /// A pure read (<see cref="RTAccess.Accessibility.HitPredictor"/>), same numbers the sighted reticle shows.</summary>
+    // Use the actual hover target (point, entity or cover), exactly as OnClick
+    // resolves it. A scanner pick and the cursor share the HUD preview.
     public static string PredictLine(ScanItem item, bool verbose)
     {
         if (!Aiming) return null;
         var ability = Game.Instance?.SelectedAbilityHandler?.Ability;
-        if (ability == null || !ability.CanTargetEnemies) return null;   // to-hit prediction is for attacks
-        var target = item?.TargetUnit;
-        if (target == null)
-        {
-            // Destructible scenery: the game forces a non-burst attack's hit chance to the cap
-            // (RuleCalculateHitChances — objects don't dodge), so mirror the overtip's hit-chance block with a
-            // flat "guaranteed" line rather than the unit maths; a burst pattern keeps its per-shot chances.
-            if (item?.TargetEntity is Kingmaker.EntitySystem.Entities.DestructibleEntity)
-                return Loc.T(ability.IsBurstAttack ? "aim.object_target" : "aim.object_target_sure");
-            return null;
-        }
+        if (ability == null) return null;
+        if (item == null || !item.IsVisible || !item.CurrentlySeen) return null;
+        var target = item.TargetUnit;
         var caster = ability.Caster as BaseUnitEntity
                      ?? Game.Instance?.TurnController?.CurrentUnit as BaseUnitEntity;
-        if (caster == null || caster == target) return null;
+        if (caster == null) return null;
+        if (!Game.Instance.IsSpaceCombat)
+        {
+            var tw = ResolveAim(item.Position, item.TargetEntity);
+            if (tw == null) return Loc.T("predict.cant_target");
+            if (tw.Entity is BaseUnitEntity resolved && !resolved.IsVisibleForPlayer) return null;
+            if (!ability.CanTargetFromDesiredPosition(tw, out var why))
+                return AoEPreview.RangeWord(ability, false, why,
+                    Game.Instance.VirtualPositionController.GetDesiredPosition(caster), tw);
+            var read = AimRead.At(item.Position, item.TargetEntity, verbose);
+            return TacticalAreas.IsZone(ability) ? TacticalAreas.Label(ability) + ". " + read : read;
+        }
+        if (caster == target || !ability.CanTargetEnemies) return null;
         return RTAccess.Accessibility.HitPredictor.Describe(caster, ability, target, verbose);
+    }
+
+    internal static Kingmaker.Utility.TargetWrapper ResolveAim(UnityEngine.Vector3 point, MechanicEntity entity)
+    {
+        var go = entity != null && entity.View != null ? entity.View.gameObject : null;
+        return Game.Instance.SelectedAbilityHandler.GetTargetForDesiredPosition(go, point);
     }
 
     // ---- per-frame ----
@@ -106,6 +141,7 @@ internal static class Targeting
         bool aiming = Aiming;
         var armed = Game.Instance?.SelectedAbilityHandler?.RootAbility;
         bool swapped = aiming && _wasAiming && !ReferenceEquals(armed, _wasArmed);
+        if (!aiming || swapped) ResetChoice();
         if (aiming && !_wasAiming)
         {
             // Start reading the game's own affected-target broadcast for this aim; AimPointerDriver's Tick postfix
@@ -134,21 +170,28 @@ internal static class Targeting
     /// <summary>The opening announce when an ability arms: name + range + the controls that fit its target kind
     /// (enemies via the scanner's period cycle for attacks, the party's comma cycle for friend-only abilities, or
     /// the free cursor + Enter for point/area abilities). Null if nothing is armed (the transition raced away).</summary>
-    private static string ArmAnnounce()
+    internal static string ArmAnnounce()
     {
         var ability = Game.Instance?.SelectedAbilityHandler?.Ability;
         if (ability == null) return null;
 
         var sb = new System.Text.StringBuilder();
         sb.Append(Loc.T("aim.aiming", new { name = ability.Name }));
+        var familiar = ClassRead.PetCommand(ability);
+        if (familiar != null) sb.Append(", ").Append(familiar);
         int range = 0;
         try { range = ability.RangeCells; } catch { /* range rule can throw on odd abilities; omit it */ }
+        if (ability.Blueprint.Range == AbilityRange.Unlimited)
+        {
+            sb.Append(", ").Append(Loc.T("aim.unlimited"));
+            range = 0;
+        }
         if (range > 0) sb.Append(", ").Append(Loc.T(range == 1 ? "aim.range_one" : "aim.range", new { cells = range }));
 
         // Effective (optimal) range: for a weapon ability the sighted reticle shows a half-range sweet-spot band
         // beyond which accuracy drops — computed as FloorToInt(MaxRangeCells / 2f) when Ability.Weapon != null (see
         // AbilitySingleTargetRange). Speak it so a blind player knows the accurate distance, not just the hard max.
-        if (range > 0 && ability.Weapon != null)
+        if (range > 0 && ability.Weapon?.Blueprint.IsRanged == true)
         {
             int eff = UnityEngine.Mathf.FloorToInt(range / 2f);
             if (eff > 0 && eff < range) sb.Append(", ").Append(Loc.T("aim.effective_range", new { cells = eff }));
@@ -160,7 +203,17 @@ internal static class Targeting
         var shape = AoEPreview.ShapeLine(ability);
         if (shape != null) sb.Append(shape).Append(". ");
 
-        if (ability.CanTargetEnemies)
+        if (TacticalAreas.CanRotate(ability))
+        {
+            var key = Input.InputManager.Actions.FirstOrDefault(a => a.Key == "combat.rotate")?.Bindings.FirstOrDefault()?.DisplayName;
+            if (!string.IsNullOrEmpty(key)) sb.Append(Loc.T("aim.rotate_help", new { key })).Append(" ");
+        }
+        if (MovementAim.Supports(ability))
+        {
+            if (BlastPlan.Active) sb.Append(Loc.T("aim.area_help"));
+            else sb.Append(Loc.T("aim.position_help"));
+        }
+        else if (ability.CanTargetEnemies)
             sb.Append(Loc.T("aim.enemies_help"));
         else if (ability.CanTargetFriends)
             sb.Append(Loc.T("aim.allies_help"));

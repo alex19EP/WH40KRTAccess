@@ -36,13 +36,19 @@ internal sealed class AbilityTargeting
     {
         var h = Handler;
         if (h?.Ability == null) return;
+        bool pointTarget = h.Ability.TargetAnchor == Kingmaker.UnitLogic.Abilities.Blueprints.AbilityTargetAnchor.Point;
         var go = target != null && target.View != null ? target.View.gameObject : null;
         if (!h.OnClick(go, point, 0)) return; // refused → the game spoke the reason; nothing to add
 
         bool moreTargets = h.Ability != null; // still armed → a multi-target ability wants the next target
         var name = target is BaseUnitEntity u ? Accessibility.UnitNames.Of(u) : target?.Name;
-        if (moreTargets) Speaker.Speak(MultiTargetProgress(h), interrupt: true);
-        else if (!string.IsNullOrWhiteSpace(name)) Speaker.Speak(Loc.T("aim.firing_on", new { name }), interrupt: true);
+        Targeting.ResetChoice();
+        if (moreTargets)
+        {
+            Combat.AimReadTap.Instance.Begin();
+            Speaker.Speak(MultiTargetProgress(h) + " " + Targeting.ArmAnnounce(), interrupt: true);
+        }
+        else if (!pointTarget && !string.IsNullOrWhiteSpace(name)) Speaker.Speak(Loc.T("aim.used_on", new { name }), interrupt: true);
         else Speaker.Speak(Loc.T("aim.ability_used"), interrupt: true);
     }
 

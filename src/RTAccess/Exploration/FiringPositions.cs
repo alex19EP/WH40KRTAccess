@@ -122,7 +122,7 @@ internal static class FiringPositions
             float cell = GraphParamsMechanicsCache.GridCellSize;
             float maxDist = (atk.RangeCells + 2) * cell;
 
-            var best = new Dictionary<int, Spot>();   // (cover, hit band) -> cheapest cell in that class
+            var best = new Dictionary<(int band, bool opening), Spot>();
             foreach (var entry in area)
             {
                 if (!(entry.Key is CustomGridNodeBase node) || !entry.Value.IsCanStand) continue;
@@ -138,9 +138,12 @@ internal static class FiringPositions
 
                 // Collapse to the decision space: one representative per (cover class, 10-point odds band), the
                 // cheapest to reach. Forty cells become the handful that actually differ.
-                int key = ((int)cover * 100) + (hit / 10);
-                if (!best.TryGetValue(key, out var held) || cost < held.Cost)
-                    best[key] = new Spot(node, cover, hit, cost);
+                int key = ((int)cover * 100) + (hit < 0 ? 11 : hit / 10);
+                // Keep both sides when two otherwise identical stances differ
+                // in their relation to a visible Assassin marker.
+                var group = (key, Combat.ClassRead.SameSide(target, node.Vector3Position));
+                if (!best.TryGetValue(group, out var held) || cost < held.Cost)
+                    best[group] = new Spot(node, cover, hit, cost);
             }
 
             result.AddRange(best.Values);
@@ -227,7 +230,7 @@ internal static class FiringPositions
         CustomGridNodeBase node, out LosCalculations.CoverType cover, out int hit)
     {
         cover = LosCalculations.CoverType.None;
-        hit = 0;
+        hit = -1; // No numeric overtip. Keep separate from a real zero chance.
         try
         {
             cover = LosCalculations.GetWarhammerLos(target, node, me.SizeRect).CoverType;
@@ -235,10 +238,14 @@ internal static class FiringPositions
         catch (Exception e) { Main.Log?.Log("FiringPositions cover read failed: " + e.Message); }
         try
         {
+            // The game bypasses the single-target cache for chain and
+            // redirected previews. A hypothetical stance has no bound range.
+            if (atk.IsChainLighting() || atk.CanRedirect) return;
             var tw = new TargetWrapper(target);
             var shootNode = atk.GetBestShootingPosition(node, tw) ?? node;
             var ui = AbilityTargetUIDataCache.Instance?.GetOrCreate(atk, target, shootNode.Vector3Position);
-            if (ui != null) hit = Mathf.RoundToInt(ui.Value.HitWithAvoidanceChance);
+            if (ui != null && !Combat.AimChoice.IconOnly(ui.Value.HitAlways, ui.Value.HitWithAvoidanceChance))
+                hit = Mathf.RoundToInt(ui.Value.HitWithAvoidanceChance);
         }
         catch (Exception e) { Main.Log?.Log("FiringPositions odds read failed: " + e.Message); }
     }

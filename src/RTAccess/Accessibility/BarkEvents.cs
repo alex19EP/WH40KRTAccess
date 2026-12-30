@@ -5,6 +5,7 @@ using Kingmaker.PubSubSystem;
 using Kingmaker.PubSubSystem.Core;
 using UnityEngine;
 using RTAccess.Speech;
+using RTAccess.Settings;
 
 namespace RTAccess.Accessibility;
 
@@ -35,6 +36,7 @@ internal sealed class BarkEvents : IBarkHandler, ISubtitleBarkHandler
     internal static readonly BarkEvents Instance = new BarkEvents();
 
     private const double DedupeWindowSeconds = 2.0;
+    private readonly Dictionary<string, double> _combatLines = new Dictionary<string, double>();
     private string _lastSpoken;
     private double _lastSpokenAt = -100.0;
 
@@ -83,6 +85,14 @@ internal sealed class BarkEvents : IBarkHandler, ISubtitleBarkHandler
 
             // Drop a repeat of the exact same line within a short window (idle barks, near-simultaneous duplicates).
             var now = Game.Instance.TimeController.RealTime.TotalSeconds;
+            if (Game.Instance.Player?.IsInCombat == true &&
+                (ModSettings.GetSetting<BoolSetting>("speech.combat_repeats")?.Get() ?? false))
+            {
+                if (_combatLines.TryGetValue(line, out var previous) && now >= previous && now - previous < 30) return;
+                if (_combatLines.Count >= 128) _combatLines.Clear();
+                _combatLines[line] = now;
+            }
+            else _combatLines.Clear();
             if (line == _lastSpoken && now - _lastSpokenAt < DedupeWindowSeconds) return;
             _lastSpoken = line;
             _lastSpokenAt = now;
